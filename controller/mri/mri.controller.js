@@ -8,7 +8,8 @@ const { pipeline } = require('stream/promises');
 const sanitize = require('sanitize-filename');
 const publicFetch = require('./public-fetch');
 const { body, validationResult } = require('express-validator');
-const AtlasmakerServer = require('../atlasmakerServer/atlasmakerServer');
+const path = require('path');
+const amri = require('../atlasmakerServer/atlasmaker-mri');
 const dataSlices = require('../dataSlices/dataSlices.js');
 const { AccessType, AccessLevel, CURRENT, catchErrors, findCurrentProject, jsonForScript, publicLoggedUser, visitor, withLock } = require('neuroweblab');
 const BrainboxAccessControlService = require('../../services/BrainboxAccessControlService');
@@ -18,7 +19,16 @@ const { getRelatedProjects, filterMriForUser, isFilePubliclyVisible, hasCustomFi
 const _ = require('lodash');
 
 const downloadQueue = {};
-let atlasmakerServer;
+
+/**
+ * Read an MRI file, for its dimensions. Nothing keeps it: not the viewer
+ * server's getBrainAtPath, whose brains stay loaded until its users leave
+ * @param {string} root The app's directory
+ * @param {string} hash The MRI's directory under /data/
+ * @param {string} filename The MRI's file name
+ * @returns {Promise<object>} The mri structure
+ */
+const readMRIFile = (root, hash, filename) => amri.loadMRI(path.join(root, 'public/data', hash, String(filename)));
 
 // ExpressValidator = require('express-validator')
 
@@ -194,8 +204,7 @@ const downloadMRI = async function (myurl, req) {
   }
   await fs.promises.rename(part, dir + '/' + filename);
 
-  // NOTE: getBrainAtPath has to be called with a client-side path like "/data/[md5hash]/..."
-  const mri = await atlasmakerServer.getBrainAtPath('/data/' + hash + '/' + filename)
+  const mri = await readMRIFile(req.dirname, hash, filename)
     .catch((err) => {
       console.log('ERROR Cannot get brain at path /data/' + hash + '/' + filename + ': ', err);
       throw err;
@@ -759,7 +768,7 @@ const reset = async function reset(req, res) {
   console.log(mridb);
   let filename;
   if (mridb) { ({ filename } = mridb); }
-  const mrires = await atlasmakerServer.getBrainAtPath('/data/' + hash + '/' + filename)
+  const mrires = await readMRIFile(req.dirname, hash, filename)
     .catch((err) => {
       console.log('ERROR:', err);
       res
@@ -853,7 +862,7 @@ const apiMriUploadFromURL = async function (req, res) {
   fs.renameSync(req.file.path, dest);
 
   try {
-    const mriData = await atlasmakerServer.getBrainAtPath('/data/' + hash + '/' + filename);
+    const mriData = await readMRIFile(req.dirname, hash, filename);
 
     const username = visitor(req) || anonymousOwner(req);
 
@@ -886,7 +895,7 @@ const apiMriUploadFromURL = async function (req, res) {
   }
 };
 
-const MriController = function (nativeDb) {
+const MriController = function () {
   this.validator = validator;
   this.validatorPost = validatorPost;
   this.apiMriGet = apiMriGet;
@@ -897,7 +906,6 @@ const MriController = function (nativeDb) {
   this.mriRender3D = mriRender3D;
   this.apiMriLayers = apiMriLayers;
   this.reset = reset;
-  atlasmakerServer = new AtlasmakerServer(nativeDb);
 };
 
 module.exports = MriController;

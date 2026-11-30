@@ -86,11 +86,14 @@ const AtlasmakerServer = function (nativeDb) {
     dataDirectory: 'public',
     Atlases: [],
     Brains: [],
+    // the scans being loaded: path -> the promise of its mri structure
+    BrainLoads: new Map(),
     US: [],
     uidcounter: 0,
     atlascounter: 0,
     backupInterval: 15 * 60 * 1000, // 15 minutes in milliseconds
     timeMarkInterval: 60 * 60 * 1000, // 60 minutes in milliseconds
+    memoryLogInterval: 10 * 60 * 1000, // 10 minutes in milliseconds
     enterCommands: false,
     UndoStack: [],
     recordWS: false,
@@ -982,7 +985,8 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
       getBrainAtPath
       input: A client-side path identifying the requested brain
       process: a brain is obtained, and added to the me.Brains[] array if it
-              wasn't already loaded.
+              wasn't already loaded. The requests made while it loads wait for
+              that load, so there is one copy of each brain
       output: a brain (mri structure)
     */
     getBrainAtPath: async function (brainPath) {
@@ -995,6 +999,16 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
           return brain.data;
         }
       }
+      let load = me.BrainLoads.get(brainPath);
+      if (!load) {
+        load = me._loadBrain(brainPath).finally(() => me.BrainLoads.delete(brainPath));
+        me.BrainLoads.set(brainPath, load);
+      }
+      const mri = await load;
+
+      return mri;
+    },
+    _loadBrain: async function (brainPath) {
       try {
         const mri = await amri.loadMRI(path.join(me.dataDirectory, brainPath));
         const brain = { path: brainPath, data: mri };
@@ -1505,14 +1519,12 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
       atlas.data = atlasData;
     },
     unloadUnusedBrains: function () {
-      for (const i in me.Brains) {
-        if ({}.hasOwnProperty.call(me.Brains, i)) {
-          const sum = me.numberOfUsersConnectedToMRI(me.Brains[i].path);
-
-          if (sum === 0) {
-            tracer.log('    No user connected to MRI ' + me.Brains[i].path + ': unloading it');
-            me.unloadMRI(me.Brains[i].path);
-          }
+      // over a copy of the list: unloading a brain removes it from me.Brains,
+      // and the loop would skip the one that takes its place
+      for (const { path: mriPath } of [...me.Brains]) {
+        if (me.numberOfUsersConnectedToMRI(mriPath) === 0) {
+          tracer.log('    No user connected to MRI ' + mriPath + ': unloading it');
+          me.unloadMRI(mriPath);
         }
       }
     },
@@ -2926,6 +2938,13 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
         }
       });
     },
+    _logMemory: function () {
+      const { rss, heapUsed, arrayBuffers } = process.memoryUsage();
+      const mib = (bytes) => Math.round(bytes / 1048576);
+      const count = (list) => list.filter(Boolean).length;
+      tracer.log(`memory (MiB): resident ${mib(rss)}, heap ${mib(heapUsed)}, buffers ${mib(arrayBuffers)}, system free ${mib(os.freemem())}; `
+        + `${count(me.Brains)} brains, ${Object.keys(me.Atlases).length} atlases, ${count(me.US)} users, ${me.UndoStack.length} undo layers`);
+    },
     initSocketConnection: function () {
 
       tracer.log(`
@@ -2937,6 +2956,7 @@ free memory: ${os.freemem()}
 `);
 
       setInterval(function () { tracer.log('date:', new Date()); }, me.timeMarkInterval).unref(); // time mark
+      setInterval(function () { me._logMemory(); }, me.memoryLogInterval).unref();
       atlasmakerServer = me;
       me._initKeyPressHandler();
       me._initColorMap();
