@@ -5,6 +5,7 @@ const Controller = require('./mri.controller');
 const uploadController = require('./upload.controller');
 
 const multer = require('multer');
+const { requireRoomForUpload } = require('./disk-space');
 
 const MriRouter = function() {
 
@@ -27,6 +28,7 @@ const MriRouter = function() {
     uploadController.upload);
 
   router.post('/upload-from-url',
+    requireRoomForUpload,
     multer({ dest: './tmp/'}).single('mriFile'),
     controller.apiMriUploadFromURL);
 

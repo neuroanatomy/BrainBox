@@ -7,6 +7,7 @@ const fs = require('fs');
 const { pipeline } = require('stream/promises');
 const sanitize = require('sanitize-filename');
 const publicFetch = require('./public-fetch');
+const diskSpace = require('./disk-space');
 const { body, validationResult } = require('express-validator');
 const path = require('path');
 const amri = require('../atlasmakerServer/atlasmaker-mri');
@@ -145,7 +146,8 @@ const attachmentFilename = (contentDisp) => {
 /**
  * Download the MRI of a URL to /data/<md5 of the URL>/, from a public server
  * only (public-fetch.js: no internal address, also not through a redirect;
- * verified certificates; size and time limits), streamed to the file
+ * verified certificates; size and time limits), streamed to the file, only
+ * while the disk keeps its reserve free (disk-space.js)
  * @param {string} myurl The MRI's source
  * @param {object} req The request that asked for it
  * @returns {Promise<object>} The hash, the owner and the document's new fields
@@ -188,6 +190,14 @@ const downloadMRI = async function (myurl, req) {
   const len = parseInt(response.headers['content-length'], 10);
   console.log(' filename:', filename, 'length:', len);
 
+  // refused before anything is written, if the disk has no room for it
+  const dataRoot = req.dirname + '/public/data';
+  try {
+    await diskSpace.assertRoom(dataRoot, len);
+  } catch (err) {
+    response.destroy();
+    throw err;
+  }
   // written under a hidden name (express.static serves no dot file), renamed
   // once complete: a failed download leaves nothing, and replaces no file
   const dir = req.dirname + '/public/data/' + hash;
@@ -196,7 +206,7 @@ const downloadMRI = async function (myurl, req) {
   try {
     await pipeline(response, publicFetch.sizeLimit((cur) => {
       if (downloadQueue[myurl]) { Object.assign(downloadQueue[myurl], { cur, len }); }
-    }), fs.createWriteStream(part));
+    }), diskSpace.roomLimit(dataRoot), fs.createWriteStream(part));
   } catch (err) {
     response.destroy();
     await fs.promises.rm(part, { force: true });
