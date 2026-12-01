@@ -337,6 +337,8 @@ describe('UNIT TESTING THE MRI DOCUMENTS LOCK', function () {
   describe('POST /mri/json\'s download', function () {
     const image = { dim: [2, 2, 2], pixdim: [1, 1, 1], v2w: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], wori: [0, 0, 0] };
     let base, server;
+    // the paths the remote server was asked for
+    const remoteRequests = [];
     // the downloads' sources, one per test: the loaded brains are kept by path
     const sources = [];
     const sourceFor = (name) => {
@@ -349,6 +351,7 @@ describe('UNIT TESTING THE MRI DOCUMENTS LOCK', function () {
     before(function (done) {
       // the remote server the MRI is downloaded from
       server = http.createServer((req, res) => {
+        remoteRequests.push(req.url);
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': 4 });
         res.end(Buffer.from([1, 2, 3, 4]));
       });
@@ -385,7 +388,7 @@ describe('UNIT TESTING THE MRI DOCUMENTS LOCK', function () {
       sinon.stub(fs, 'createWriteStream').callsFake(() => new Writable({ write: (chunk, enc, cb) => cb() }));
     });
 
-    const post = (src) => {
+    const post = (src, nativeDb = db()) => {
       const { res, answered } = mockResponse();
       new MriController(db()).apiMriPost({
         body: { url: src },
@@ -393,7 +396,7 @@ describe('UNIT TESTING THE MRI DOCUMENTS LOCK', function () {
         dirname: '/nonexistent-mri-lock-spec',
         headers: {},
         ip: '127.0.0.1',
-        nativeDb: db()
+        nativeDb
       }, res);
 
       return answered;
@@ -408,6 +411,65 @@ describe('UNIT TESTING THE MRI DOCUMENTS LOCK', function () {
 
       return downloaded(src, tries - 1);
     };
+
+    // a database whose search for the projects listing an MRI is held: where a
+    // request is between reading the MRI and looking in the download queue
+    const heldProjectSearch = () => {
+      let open, reached;
+      const gate = new Promise((resolve) => { open = resolve; });
+      const searching = new Promise((resolve) => { reached = resolve; });
+      const nativeDb = {
+        collection: (name) => {
+          const collection = db().collection(name);
+          if (name !== 'project') {
+            return collection;
+          }
+
+          return {
+            findOne: (...args) => collection.findOne(...args),
+            find: (...args) => ({
+              toArray: async () => {
+                reached();
+                await gate;
+
+                return collection.find(...args).toArray();
+              }
+            })
+          };
+        }
+      };
+      toRelease.push(open);
+
+      return { nativeDb, searching, open };
+    };
+
+    // eslint-disable-next-line max-statements
+    it('is not started again by a request that read the MRI before the download saved it', async function () {
+      const src = sourceFor('download-once');
+      const { existsSync } = fs;
+      // the downloaded file, which this test does not write
+      sinon.stub(fs, 'existsSync').callsFake((file) => String(file).startsWith('/nonexistent-mri-lock-spec/') || existsSync(file));
+      remoteRequests.length = 0;
+      expect((await post(src)).body).to.include({ success: 'downloading' });
+      await loaded;
+
+      // a status request reads the MRI, which has no image yet...
+      const held = heldProjectSearch();
+      const statusRequest = post(src, held.nativeDb);
+      await held.searching;
+      // ...and goes on once the download is saved and out of the queue
+      letLoad();
+      await downloaded(src);
+      await delay(50);
+      held.open();
+      const answer = await statusRequest;
+      // time for a second download to reach the remote server
+      await delay(200);
+
+      expect(remoteRequests).to.have.lengthOf(1);
+      expect(answer.body).to.include({ success: true });
+      expect(answer.body.dim).to.deep.equal(image.dim);
+    });
 
     it('a save made during the download is kept', async function () {
       const src = sourceFor('download-save');

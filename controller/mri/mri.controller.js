@@ -20,6 +20,9 @@ const { getRelatedProjects, filterMriForUser, isFilePubliclyVisible, hasCustomFi
 const _ = require('lodash');
 
 const downloadQueue = {};
+// the POST /mri/json requests being answered: { url, outdated }. A download
+// saved meanwhile marks those of its MRI: what they read may be older
+const pendingReads = new Set();
 
 /**
  * Read an MRI file, for its dimensions. Nothing keeps it: not the viewer
@@ -490,7 +493,7 @@ const removeVariablesFromURL = function (myurl) {
 };
 
 // eslint-disable-next-line max-statements
-const apiMriPost = async function (req, res) {
+const answerMriPost = async function ({ req, res, read, startAgain }) {
   console.log('apiMriPost');
 
   let myurl;
@@ -512,6 +515,7 @@ const apiMriPost = async function (req, res) {
 
   myurl = removeVariablesFromURL(myurl);
   console.log('url:', myurl);
+  read.url = myurl;
 
   // It's fine to post(/mri/json) without being authenticated
   // if (!req.isAuthenticated()) {
@@ -579,6 +583,11 @@ const apiMriPost = async function (req, res) {
         delete downloadQueue[myurl];
         res.status(403).json(error);
       }
+    } else if (read.outdated) {
+      // a download of this MRI was saved, and left the queue, since this
+      // request read it: answered from the start, with what is saved now. No
+      // await may come between this check and the new entry in the queue
+      await startAgain(req, res);
     } else {
       console.log('Start download:');
       downloadQueue[myurl] = { success: 'downloading', cur: 0, len: 1 };
@@ -598,6 +607,9 @@ const apiMriPost = async function (req, res) {
         .then(() => {
           // downloadQueue[myurl] = obj;
           delete downloadQueue[myurl];
+          pendingReads.forEach((pending) => {
+            if (pending.url === myurl) { pending.outdated = true; }
+          });
         })
         .catch((err) => {
           console.log('Download failed:', err);
@@ -626,6 +638,16 @@ const apiMriPost = async function (req, res) {
       }
     }
     res.json(json);
+  }
+};
+
+const apiMriPost = async function (req, res) {
+  const read = { url: null, outdated: false };
+  pendingReads.add(read);
+  try {
+    await answerMriPost({ req, res, read, startAgain: apiMriPost });
+  } finally {
+    pendingReads.delete(read);
   }
 };
 
