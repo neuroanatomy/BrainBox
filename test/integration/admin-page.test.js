@@ -203,11 +203,23 @@ describe('TESTING THE ADMIN PAGE', function () {
     assert.isNull(await page.$('#projects p.error'));
   }).timeout(U.longTimeout);
 
+  // eslint-disable-next-line max-statements
   it('shows the limits on new downloads and sets them', async function () {
     downloadLimit.reset();
     await page.goto(`${U.serverURL}/admin`);
     await page.waitForFunction(() => document.querySelector('#download-limits input[name=anonymous]')?.value === '20', { timeout: U.mediumTimeout });
     assert.equal(await page.$eval('#download-limits input[name=user]', (el) => el.value), '200');
+
+    // the boxes follow the dark theme: the text is not white on white
+    const colors = await page.$$eval('#download-limits input', (els) => els.map((el) => {
+      const { backgroundColor, color } = getComputedStyle(el);
+
+      return { backgroundColor, color };
+    }));
+    for (const { backgroundColor, color } of colors) {
+      assert.notEqual(backgroundColor, 'rgb(255, 255, 255)', 'a white box');
+      assert.notEqual(backgroundColor, color, 'text of the colour of its box');
+    }
 
     for (const [name, value] of [['anonymous', '7'], ['user', '70']]) {
       // eslint-disable-next-line no-await-in-loop
