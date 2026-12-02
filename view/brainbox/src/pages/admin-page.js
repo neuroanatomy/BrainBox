@@ -26,6 +26,10 @@ const AdminPage = {
     const selectedText = ref([]);
     const selectProject = ref('');
 
+    const downloadLimits = ref({ anonymous: '', user: '' });
+    const downloadLimitsError = ref('');
+    const downloadLimitsResult = ref('');
+
     const message = ref('');
     const serverResult = ref('');
 
@@ -122,6 +126,31 @@ const AdminPage = {
       }
     };
 
+    const loadDownloadLimits = async () => {
+      try {
+        downloadLimits.value = (await fetchJSON('/admin/json/download-limits')).limits;
+      } catch (err) {
+        downloadLimitsError.value = err.message;
+      }
+    };
+
+    const saveDownloadLimits = async () => {
+      downloadLimitsError.value = '';
+      downloadLimitsResult.value = '';
+      // an empty box is sent as text, which the server refuses
+      const toNumber = (value) => (String(value).trim() === '' ? value : Number(value));
+      try {
+        const { limits } = await postJSON('/admin/json/download-limits', {
+          anonymous: toNumber(downloadLimits.value.anonymous),
+          user: toNumber(downloadLimits.value.user)
+        });
+        downloadLimits.value = limits;
+        downloadLimitsResult.value = 'Saved: in force now, and kept when the server restarts.';
+      } catch (err) {
+        downloadLimitsError.value = err.message;
+      }
+    };
+
     const broadcast = async () => {
       try {
         serverResult.value = (await postJSON('/admin/broadcast-message', { msg: message.value })).msg;
@@ -141,6 +170,7 @@ const AdminPage = {
 
     onMounted(() => {
       loadOrphans();
+      loadDownloadLimits();
       if (mriURL.value) { loadMRI(); }
     });
 
@@ -159,6 +189,10 @@ const AdminPage = {
       selectedText,
       selectProject,
       volumeProjects,
+      downloadLimits,
+      downloadLimitsError,
+      downloadLimitsResult,
+      saveDownloadLimits,
       message,
       serverResult,
       loadOrphans,

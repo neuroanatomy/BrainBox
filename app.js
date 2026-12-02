@@ -23,6 +23,7 @@ global.authTokenMiddleware = nwl.authTokenMiddleware;
 const AtlasmakerServer = require('./controller/atlasmakerServer/atlasmakerServer');
 const routes = require('./controller/routes/routes');
 const { notFound, errorHandler } = require('neuroweblab');
+const downloadLimit = require('./controller/mri/download-limit');
 const { dataAccessMiddleware } = require('./controller/mri/data-access');
 const { serveEmbedJs } = require('./controller/embedLoader');
 
@@ -88,6 +89,9 @@ const start = async function ({ extraRoutes } = {}) {
   // MongoDB once past their expiryDate (TTL). It never rejects: an index that
   // cannot be created is logged with console.warn
   nwl.ensureTicketIndex(nativeDb);
+
+  // the limits on new downloads set in the admin page (the defaults apply if they cannot be read)
+  downloadLimit.load(nativeDb).catch((err) => { console.warn('WARNING: cannot read the download limits:', err.message); });
 
   //========================================================================================
   // Allow CORS

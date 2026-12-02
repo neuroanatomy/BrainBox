@@ -122,6 +122,18 @@
       </template>
     </section>
 
+    <section id="download-limits">
+      <h2>Downloads of new MRIs</h2>
+      <p class="help">How many new MRIs a client may have the server download from other sites in an hour. Anonymous visitors are counted by address, logged-in users by name. 0 means no limit. Scans already on the server, and the checks on a download in progress, are not counted.</p>
+      <form novalidate @submit.prevent="saveDownloadLimits">
+        <label>Anonymous visitors, per address <input v-model="downloadLimits.anonymous" name="anonymous" type="number" min="0" step="1"></label>
+        <label>Logged-in users, per user <input v-model="downloadLimits.user" name="user" type="number" min="0" step="1"></label>
+        <Button>Save</Button>
+      </form>
+      <p v-if="downloadLimitsError" class="error">[[downloadLimitsError]]</p>
+      <p v-if="downloadLimitsResult" class="result">[[downloadLimitsResult]]</p>
+    </section>
+
     <section id="server">
       <h2>Server</h2>
       <form @submit.prevent="broadcast">

@@ -1,6 +1,12 @@
 /* eslint-disable mocha/no-top-level-hooks */
 const U = require('./utils.js');
 
+// many tests download scans anonymously from this one address: no limit on
+// new downloads unless a test sets one (controller/mri/download-limit.js)
+if (typeof process.env.DOWNLOADS_PER_HOUR_ANONYMOUS === 'undefined') {
+  process.env.DOWNLOADS_PER_HOUR_ANONYMOUS = '0';
+}
+
 before(async function () {
   // eslint-disable-next-line no-invalid-this
   this.timeout(U.longTimeout);

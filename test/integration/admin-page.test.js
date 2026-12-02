@@ -6,6 +6,7 @@ const chaiHttp = require('chai-http');
 chai.use(chaiHttp);
 const U = require('../utils.js');
 const admins = require('../../controller/admin/admins');
+const downloadLimit = require('../../controller/mri/download-limit');
 
 const goneProject = 'adminpagegone';
 const source = 'http://admin-page-test.localhost/brain.nii.gz';
@@ -42,13 +43,21 @@ const volume = (filename, project) => ({
   vectorial: []
 });
 
+const clearDownloadLimits = async () => {
+  downloadLimit.reset();
+  await U.getNativeDB().collection('settings')
+    .deleteOne({ _id: 'downloadLimits' });
+};
+
+// eslint-disable-next-line max-statements
 describe('TESTING THE ADMIN PAGE', function () {
   let browser;
   let page;
   let cookies;
   let agent;
-  let previousAdmins;
+  let previousAdmins, previousEnvironment;
 
+  // eslint-disable-next-line max-statements
   before(async function () {
     this.timeout(U.longTimeout); // eslint-disable-line no-invalid-this
     agent = chai.request.agent(U.serverURL);
@@ -61,6 +70,9 @@ describe('TESTING THE ADMIN PAGE', function () {
 
     previousAdmins = admins.getAdmins();
     admins.setAdmins([U.testingCredentials.username]);
+    // the page shows the default limits: the runner turns the limit off
+    previousEnvironment = process.env.DOWNLOADS_PER_HOUR_ANONYMOUS;
+    delete process.env.DOWNLOADS_PER_HOUR_ANONYMOUS;
 
     await U.getNativeDB().collection('mri')
       .insertOne({
@@ -104,6 +116,8 @@ describe('TESTING THE ADMIN PAGE', function () {
       .deleteMany({ shortname: damagedProject });
     await U.getNativeDB().collection('log')
       .deleteMany({ key: 'adminRestoreProjectFiles', 'value.shortname': damagedProject });
+    await clearDownloadLimits();
+    process.env.DOWNLOADS_PER_HOUR_ANONYMOUS = previousEnvironment;
     agent.close();
     await U.removeUser(U.testingCredentials.username);
   });
@@ -187,5 +201,34 @@ describe('TESTING THE ADMIN PAGE', function () {
     await listRead(page);
     await page.waitForFunction((selector) => !document.querySelector(selector), { timeout: U.mediumTimeout }, projectBlock);
     assert.isNull(await page.$('#projects p.error'));
+  }).timeout(U.longTimeout);
+
+  it('shows the limits on new downloads and sets them', async function () {
+    downloadLimit.reset();
+    await page.goto(`${U.serverURL}/admin`);
+    await page.waitForFunction(() => document.querySelector('#download-limits input[name=anonymous]')?.value === '20', { timeout: U.mediumTimeout });
+    assert.equal(await page.$eval('#download-limits input[name=user]', (el) => el.value), '200');
+
+    for (const [name, value] of [['anonymous', '7'], ['user', '70']]) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.$eval(`#download-limits input[name=${name}]`, (el) => { el.value = ''; });
+      // eslint-disable-next-line no-await-in-loop
+      await page.type(`#download-limits input[name=${name}]`, value);
+    }
+    await page.click('#download-limits button');
+    await page.waitForSelector('#download-limits .result', { timeout: U.mediumTimeout });
+
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 7, user: 70 });
+    const doc = await U.getNativeDB().collection('settings')
+      .findOne({ _id: 'downloadLimits' });
+    assert.include(doc, { anonymous: 7, user: 70, modifiedBy: U.testingCredentials.username });
+  }).timeout(U.longTimeout);
+
+  it('shows why a limit is refused', async function () {
+    await page.$eval('#download-limits input[name=anonymous]', (el) => { el.value = ''; });
+    await page.type('#download-limits input[name=anonymous]', '-3');
+    await page.click('#download-limits button');
+    await page.waitForSelector('#download-limits .error', { timeout: U.mediumTimeout });
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 7, user: 70 });
   }).timeout(U.longTimeout);
 });

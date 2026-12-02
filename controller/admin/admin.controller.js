@@ -3,6 +3,7 @@ const notifier = require('../../notifier');
 const admins = require('./admins');
 const annotations = require('./admin.annotations');
 const projects = require('./admin.projects');
+const downloadLimit = require('../mri/download-limit');
 const { damagedProjectsRoutes, jsonForScript, MAX_NOTICE_LENGTH, noticeMessage, publicLoggedUser } = require('neuroweblab');
 
 const { isAdmin, requestUsername } = admins;
@@ -231,6 +232,36 @@ const removeMRIAnnotations = async (req, res) => {
   }
 };
 
+/**
+ * The limits on the new MRI downloads a client may start an hour
+ * @param {object} req Request object
+ * @param {object} res Response object
+ * @returns {void}
+ */
+const getDownloadLimits = (req, res) => {
+  res.json({ success: true, limits: downloadLimit.limits() });
+};
+
+/**
+ * Set the limits on the new MRI downloads a client may start an hour:
+ * req.body.anonymous and req.body.user, whole numbers, 0 for no limit
+ * @param {object} req Request object
+ * @param {object} res Response object
+ * @returns {Promise<void>} Once answered
+ */
+const setDownloadLimits = async (req, res) => {
+  try {
+    const limits = await downloadLimit.save(req.nativeDb, req.body || {}, requestUsername(req));
+    console.log(`admin: download limits set by ${requestUsername(req)}:`, limits);
+    res.json({ success: true, limits });
+  } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
+    serverError(res, err);
+  }
+};
+
 // The damaged projects tools (NeuroWebLab 1.24.0 damagedProjectsRoutes, over
 // admin.projects.js): GET /admin/json/projects/damaged, POST
 // /admin/json/projects/restore-files { project, version, save } and
@@ -251,6 +282,8 @@ module.exports = {
   removeOrphans,
   getMRI,
   removeMRIAnnotations,
+  getDownloadLimits,
+  setDownloadLimits,
   getDamagedProjects,
   restoreProjectFiles,
   fixProjectCurrentVersions

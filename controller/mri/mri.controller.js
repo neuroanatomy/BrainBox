@@ -8,6 +8,7 @@ const { pipeline } = require('stream/promises');
 const sanitize = require('sanitize-filename');
 const publicFetch = require('./public-fetch');
 const diskSpace = require('./disk-space');
+const downloadLimit = require('./download-limit');
 const { body, validationResult } = require('express-validator');
 const path = require('path');
 const amri = require('../atlasmakerServer/atlasmaker-mri');
@@ -471,6 +472,25 @@ const mriRender3D = catchErrors(mriRender3DUnsafe, embedServerError);
 const apiMriLayers = catchErrors(apiMriLayersUnsafe);
 
 /**
+ * Count a new download of the client, and answer 429 if it has started too many
+ * @param {object} req Express request
+ * @param {object} res Express response
+ * @param {string} mriUrl The MRI's URL
+ * @returns {boolean} True if the client was refused, and answered
+ */
+const refuseIfOverLimit = (req, res, mriUrl) => {
+  const wait = downloadLimit.take(req);
+  if (wait === 0) {
+    return false;
+  }
+  console.log(`WARNING: too many downloads from ${visitor(req) || req.ip}: ${mriUrl} refused`);
+  res.set('Retry-After', String(wait)).status(429)
+    .json({ success: false, error: 'Too many downloads from you in the last hour; try again later' });
+
+  return true;
+};
+
+/**
  * Whether the server has the image of an MRI: its file, and its dimensions
  * (otherwise POST /mri/json downloads it)
  * @param {Object} req Express request
@@ -588,6 +608,8 @@ const answerMriPost = async function ({ req, res, read, startAgain }) {
       // request read it: answered from the start, with what is saved now. No
       // await may come between this check and the new entry in the queue
       await startAgain(req, res);
+    } else if (refuseIfOverLimit(req, res, myurl)) {
+      // answered: this client has started too many downloads
     } else {
       console.log('Start download:');
       downloadQueue[myurl] = { success: 'downloading', cur: 0, len: 1 };
