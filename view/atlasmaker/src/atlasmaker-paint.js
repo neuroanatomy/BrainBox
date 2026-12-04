@@ -6,7 +6,7 @@ import showIcon from 'nwl-components/dist/icons/show.svg';
 
 /**
  * @function placeCollaboratorPointer
- * @desc Show another user's cursor at slice coordinates (x, y), creating it inside #resizable on first use
+ * @desc Show another user's cursor at slice coordinates (x, y), creating it inside #zoom-layer on first use
  * @param {integer} u The number of the user
  * @param {integer} x X coordinate in slice space
  * @param {integer} y Y coordinate in slice space
@@ -26,7 +26,8 @@ const placeCollaboratorPointer = (u, x, y, usr) => {
     // the name another user sent: text, never HTML
     div.appendChild(document.createTextNode((usr.username === 'Anonymous')?u:usr.username));
     usr.pointer = div;
-    resizable.appendChild(div);
+    // in the zoomed layer, with the image
+    document.getElementById('zoom-layer').appendChild(div);
   }
   // The content-box size (#resizable has no padding or border)
   const style = getComputedStyle(resizable);

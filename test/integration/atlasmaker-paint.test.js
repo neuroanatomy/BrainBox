@@ -4,7 +4,7 @@
 /*
   Browser tests for the other users' cursors drawn by view/atlasmaker/src/atlasmaker-paint.js.
   When another user moves ('show' messages) or paints ('paint' messages), showxy()/paintxy()
-  create a cursor inside #resizable, labelled with the user's name (or number, if anonymous),
+  create a cursor inside #zoom-layer, labelled with the user's name (or number, if anonymous),
   place it at the slice coordinates scaled to the displayed image, move that same cursor on
   later messages, and remove it when the user leaves the image ('u' / 'mu').
   Messages are fed through the same entry points the WebSocket uses (receiveShowMessage,
@@ -36,8 +36,8 @@ const sendAsCollaborator = (page, options) => page.evaluate(({ uid, username, ki
   const snapshots = [];
   for (const data of messages) {
     if (kind === 'show') { me.receiveShowMessage({ uid, data }); } else { me.receivePaintMessage({ uid, data }); }
-    // Cursors are the absolutely positioned divs holding an <img> that the code adds to #resizable
-    const cursors = [...resizable.children].filter((el) => el.tagName === 'DIV' && el.querySelector(':scope > img'));
+    // Cursors are the absolutely positioned divs holding an <img> that the code adds to #zoom-layer
+    const cursors = [...document.getElementById('zoom-layer').children].filter((el) => el.tagName === 'DIV' && el.querySelector(':scope > img'));
     snapshots.push({
       cursors: cursors.map((el) => ({
         text: el.textContent,
@@ -140,7 +140,7 @@ describe('TESTING OTHER USERS\' CURSORS', function () {
       const base = { view: me.User.view, slice: me.User.slice, penValue: 1, penSize: 1, x0: -1, y0: -1 };
       me.Collab.u201 = { ...base, uid: 'u201', username: 'carol' };
       me.Collab.u202 = { ...base, uid: 'u202', username: 'dave' };
-      const count = () => [...document.getElementById('resizable').children].filter((el) => el.querySelector(':scope > img')).length;
+      const count = () => [...document.getElementById('zoom-layer').children].filter((el) => el.querySelector(':scope > img')).length;
       // [uid, command, x, y]; the cursor count is recorded after each message
       const sequence = [['u201', 'm', 10, 10], ['u202', 'm', 20, 20], ['u201', 'm', 30, 30], ['u201', 'u', 30, 30], ['u202', 'u', 20, 20]];
       const after = sequence.map(([uid, c, x, y]) => {
@@ -183,7 +183,7 @@ describe('TESTING OTHER USERS\' CURSORS', function () {
       if (browserB) { await browserB.close(); }
     });
 
-    const cursorsInA = () => page.evaluate(() => [...document.getElementById('resizable').children]
+    const cursorsInA = () => page.evaluate(() => [...document.getElementById('zoom-layer').children]
       .filter((el) => el.tagName === 'DIV' && el.querySelector(':scope > img'))
       .map((el) => ({ left: parseFloat(el.style.left), top: parseFloat(el.style.top), width: parseFloat(getComputedStyle(el.parentNode).width) })));
 
@@ -195,11 +195,11 @@ describe('TESTING OTHER USERS\' CURSORS', function () {
       });
       await pageB.mouse.move(box.x + (box.w * 0.3), box.y + (box.h * 0.3));
       await pageB.mouse.down();
-      await page.waitForFunction(() => document.querySelectorAll('#resizable > div > img').length === 1, { timeout: U.shortTimeout });
+      await page.waitForFunction(() => document.querySelectorAll('#zoom-layer > div > img').length === 1, { timeout: U.shortTimeout });
 
       await pageB.mouse.move(box.x + (box.w * 0.5), box.y + (box.h * 0.6), { steps: 5 });
       await page.waitForFunction(() => {
-        const el = document.querySelector('#resizable > div > img');
+        const el = document.querySelector('#zoom-layer > div > img');
 
         return el && parseFloat(el.parentNode.style.left) > parseFloat(getComputedStyle(el.parentNode.parentNode).width) * 0.45;
       }, { timeout: U.shortTimeout });
@@ -208,7 +208,7 @@ describe('TESTING OTHER USERS\' CURSORS', function () {
       assert.closeTo(cursor.left / cursor.width, 0.5, 0.02);
 
       await pageB.mouse.up();
-      await page.waitForFunction(() => document.querySelectorAll('#resizable > div > img').length === 0, { timeout: U.shortTimeout });
+      await page.waitForFunction(() => document.querySelectorAll('#zoom-layer > div > img').length === 0, { timeout: U.shortTimeout });
     }).timeout(U.mediumTimeout);
   });
 });

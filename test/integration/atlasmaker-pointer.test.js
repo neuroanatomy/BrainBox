@@ -285,7 +285,7 @@ describe('TESTING MOUSE AND TOUCH ON THE VIEWER', function () {
 
       await page.evaluate(() => AtlasMakerWidget.togglePreciseCursor());
       assert.isNull(await finger(page), 'switching it off removes it');
-      assert.isTrue(await page.evaluate(() => AtlasMakerWidget.canvas.ontouchstart === AtlasMakerWidget.touchstart), 'and gives touch back to the canvas');
+      assert.isTrue(await page.evaluate(() => AtlasMakerWidget.canvas.ontouchstart === AtlasMakerWidget.canvasTouchStart), 'and gives touch back to the canvas');
     }).timeout(U.longTimeout);
 
     it('switches between moving and drawing on a short tap', async function () {
@@ -348,6 +348,59 @@ describe('TESTING MOUSE AND TOUCH ON THE VIEWER', function () {
       assert.strictEqual((await finger(page)).className, 'touchDevice move');
     }).timeout(U.longTimeout);
   });
+
+  // eslint-disable-next-line max-statements
+  it('zooms with the wheel around the pointer, still mapping positions to image coordinates', async function () {
+    const { page } = viewer;
+    const p = await canvasPoint(page, 0.3, 0.6);
+    await page.mouse.move(p.x, p.y);
+    const at = (await takeCalls(page)).pop();
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    for (let i = 0; i < 4; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.mouse.wheel({ deltaY: -100 });
+    }
+    await page.waitForFunction(() => AtlasMakerWidget.zoom.scale > 2, { timeout: U.shortTimeout });
+    assert.equal(await page.evaluate(() => window.scrollY), scrollBefore, 'the page did not scroll');
+    await page.mouse.move(p.x + 1, p.y);
+    await page.mouse.move(p.x, p.y);
+    const zoomed = (await takeCalls(page)).pop();
+    // the same voxel stays under the pointer, give or take rounding
+    assert.closeTo(zoomed[1], at[1], 1);
+    assert.closeTo(zoomed[2], at[2], 1);
+    const cursor = await page.$eval('#cursor', (el) => el.getBoundingClientRect().toJSON());
+    const voxel = await page.$eval('#canvas', (el) => el.getBoundingClientRect().width / el.width);
+    assert.closeTo(cursor.left, p.x, voxel + 1);
+    assert.closeTo(cursor.top, p.y, voxel + 1);
+    for (let i = 0; i < 20; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.mouse.wheel({ deltaY: 100 });
+    }
+    await page.waitForFunction(() => AtlasMakerWidget.zoom.scale === 1, { timeout: U.shortTimeout });
+    assert.deepEqual(viewer.pageErrors, []);
+  }).timeout(U.longTimeout);
+
+  // eslint-disable-next-line max-statements
+  it('zooms with two fingers, without painting', async function () {
+    const { page, cdp } = viewer;
+    await page.evaluate(() => document.querySelector('#paintTool [title="Paint"]').click());
+    const painted = () => page.evaluate(() => AtlasMakerWidget.atlas.data.reduce((n, v) => n + (v ? 1 : 0), 0));
+    const before = await painted();
+    const a = await canvasPoint(page, 0.4, 0.5);
+    const b = await canvasPoint(page, 0.6, 0.5);
+    const send = (type, points) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: points.map((point, id) => ({ x: point.x, y: point.y, id }))
+    });
+    await takeCalls(page);
+    await send('touchStart', [a]);
+    await send('touchStart', [a, b]);
+    await send('touchMove', [{ x: a.x - 50, y: a.y }, { x: b.x + 50, y: b.y }]);
+    await send('touchEnd', []);
+    await page.waitForFunction(() => AtlasMakerWidget.zoom.scale > 1.2, { timeout: U.shortTimeout });
+    assert.deepEqual(await takeCalls(page), [], 'the tool heard nothing');
+    assert.equal(await painted(), before);
+    assert.deepEqual(viewer.pageErrors, []);
+  }).timeout(U.longTimeout);
 
   it('draws a measurement scaled to the displayed image', async function () {
     const { page } = viewer;

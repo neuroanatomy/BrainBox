@@ -14,6 +14,7 @@ import {AtlasMakerInteraction} from './atlasmaker-interaction.js';
 import {AtlasMakerPaint} from './atlasmaker-paint.js';
 import {AtlasMakerUI} from './atlasmaker-ui.js';
 import {AtlasMakerWS} from './atlasmaker-ws.js';
+import {AtlasMakerZoom} from './atlasmaker-zoom.js';
 
 import Config from './../../../cfg.json';
 import { chatInput } from 'nwl-components/chat';
@@ -309,6 +310,7 @@ const me = {
     Object.assign(me, AtlasMakerPaint);
     Object.assign(me, AtlasMakerUI);
     Object.assign(me, AtlasMakerWS);
+    Object.assign(me, AtlasMakerZoom);
   },
 
   /**
@@ -396,7 +398,7 @@ const me = {
     // wrapper: the toolbar is a sibling of that wrapper, so the wrapper (not the
     // whole container) is the space the canvas may occupy, and the toolbar can
     // never be pushed outside the iframe. See resizeWindow() and embed-layout.css.
-    const canvasHTML = '<div id="resizable"><canvas id="canvas" data-long-press-delay="500"></canvas></div>';
+    const canvasHTML = '<div id="resizable"><div id="zoom-layer"><canvas id="canvas" data-long-press-delay="500"></canvas></div></div>';
     me.container.innerHTML = me.embedMode ? '<div id="viewer-area">' + canvasHTML + '</div>' : canvasHTML;
     me.viewerBox = me.embedMode ? me.container.querySelector('#viewer-area') : null;
     me.canvas = me.container.querySelector('canvas');
@@ -411,12 +413,14 @@ const me = {
     // Add a div to display the vector layer
     const vectorLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     vectorLayer.id = 'vector-layer';
-    resizable.appendChild(vectorLayer);
+    const zoomLayer = resizable.querySelector('#zoom-layer');
+    zoomLayer.appendChild(vectorLayer);
 
     // Add the cursor (a small div)
     const cursor = document.createElement('div');
     cursor.id = 'cursor';
-    resizable.appendChild(cursor);
+    zoomLayer.appendChild(cursor);
+    me.initZoom();
 
     document.body.setAttribute('data-toolbarDisplay', 'right');
 

@@ -232,7 +232,7 @@ describe('WebSocket: names come from the session, and are shown as text', functi
 
       // the hostile user's pointer, which the other user sees with their name
       await hostile.evaluate(() => AtlasMakerWidget.sendShowMessage({ c: 'm', x: 10, y: 10 }));
-      await other.waitForFunction(() => [...document.querySelectorAll('#resizable > div')].some((el) => el.querySelector(':scope > img')), { timeout: U.mediumTimeout });
+      await other.waitForFunction(() => [...document.querySelectorAll('#zoom-layer > div')].some((el) => el.querySelector(':scope > img')), { timeout: U.mediumTimeout });
 
       const seen = await other.evaluate(({ name, msg }) => {
         const me = AtlasMakerWidget;
@@ -245,7 +245,7 @@ describe('WebSocket: names come from the session, and are shown as text', functi
           text: log.textContent,
           tags: [...log.querySelectorAll('*')].map((el) => el.tagName.toLowerCase()),
           links: [...log.querySelectorAll('a')].map((a) => a.href),
-          pointers: [...document.querySelectorAll('#resizable > div')].filter((el) => el.querySelector(':scope > img'))
+          pointers: [...document.querySelectorAll('#zoom-layer > div')].filter((el) => el.querySelector(':scope > img'))
             .map((el) => ({ text: el.textContent, imgs: el.querySelectorAll('img').length }))
         };
       }, { name: HOSTILE, msg: HOSTILE_MSG });

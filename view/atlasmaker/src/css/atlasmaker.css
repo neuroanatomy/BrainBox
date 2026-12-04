@@ -12,6 +12,15 @@
 }
 #resizable {
     position: relative;
+    overflow: hidden;
+    /* the viewer zooms the image itself: not the page */
+    touch-action: none;
+}
+#zoom-layer {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform-origin: 0 0;
 }
 #text-layer {
     position: absolute;
@@ -141,7 +150,8 @@
     position:absolute;
     top:200px;
     left:200px;
-    border:thin solid var(--nwl-white);
+    border:solid var(--nwl-white);
+    border-width:calc(1px / var(--zoom, 1));
     color:red;
     z-index:20;
 }

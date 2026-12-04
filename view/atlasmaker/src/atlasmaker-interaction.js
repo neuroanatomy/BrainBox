@@ -638,6 +638,7 @@ export const AtlasMakerInteraction = {
         me.canvas.ontouchstart = null;
         me.canvas.ontouchmove = null;
         me.canvas.ontouchend = null;
+        me.canvas.ontouchcancel = null;
       }
       me.updateCursor();
 
@@ -649,9 +650,10 @@ export const AtlasMakerInteraction = {
       if(finger) { finger.remove(); }
 
       // configure touch events for tablets
-      me.canvas.ontouchstart = me.touchstart;
-      me.canvas.ontouchmove = me.touchmove;
-      me.canvas.ontouchend = me.touchend;
+      me.canvas.ontouchstart = me.canvasTouchStart;
+      me.canvas.ontouchmove = me.canvasTouchMove;
+      me.canvas.ontouchend = me.canvasTouchEnd;
+      me.canvas.ontouchcancel = me.canvasTouchEnd;
     }
   },
 
@@ -678,8 +680,11 @@ export const AtlasMakerInteraction = {
     const o = canvasOffset();
     const wratio = w/W;
     const hratio = h/H;
-    const x = parseInt((ex-o.left)*wratio, 10);
-    const y = parseInt((ey-o.top)*hratio, 10);
+    // the canvas offset includes the zoom's translation, but W and H, like the
+    // cursor's position, are in unzoomed CSS pixels
+    const {scale} = AtlasMakerWidget.zoom;
+    const x = parseInt((ex-o.left)*wratio/scale, 10);
+    const y = parseInt((ey-o.top)*hratio/scale, 10);
 
     return {x, y, wratio, hratio};
   },
@@ -737,6 +742,10 @@ export const AtlasMakerInteraction = {
   longpress: function (e) {
     const me = AtlasMakerWidget;
     e.preventDefault();
+    // two fingers are not a long press; a still finger is, and the tool
+    // has not heard of it yet
+    if(me.touchGesture && me.touchGesture.pinch) { return; }
+    me.startStroke();
     const {tool} = me.User;
     const {pageXOffset, pageYOffset} = window;
     const {x, y} = me._eventCoords2ImageCoords(
@@ -830,8 +839,9 @@ export const AtlasMakerInteraction = {
         setStyle(document.getElementById('cursor'), { left:me.Crsr.x/wratio, top:me.Crsr.y/hratio, width:me.User.penSize/wratio, height:me.User.penSize/hratio });
         if(me.Crsr.state === 'draw') { me.move(me.Crsr.x, Math.round(me.Crsr.y*me.brainWdim/me.brainHdim)); }
       }
-      me.Crsr.fx += dx/wratio;
-      me.Crsr.fy += dy/hratio;
+      // #finger is not zoomed with the image
+      me.Crsr.fx += dx*me.zoom.scale/wratio;
+      me.Crsr.fy += dy*me.zoom.scale/hratio;
       setOffset(document.getElementById('finger'), { left:me.Crsr.fx, top:me.Crsr.fy });
 
       me.Crsr.x0 = x;

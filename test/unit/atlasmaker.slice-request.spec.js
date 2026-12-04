@@ -52,6 +52,7 @@ describe('Atlasmaker slice requests', function () {
       brainOffcn: {},
       drawImagesNow: nothing,
       initCursor: nothing,
+      resetZoom: nothing,
       setViewerState: ({ state }) => states.push(state),
       createSocket: () => ({
         send: (text) => {

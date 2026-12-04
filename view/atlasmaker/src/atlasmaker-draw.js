@@ -60,6 +60,12 @@ export const AtlasMakerDraw = {
     if(!me.User.s2v) { return; }
 
     const {s2v} = me.User;
+    // another plane or brain: the zoomed region no longer means anything
+    const shape = [me.User.view, me.User.source].join(' ');
+    if(me.zoomShape !== shape) {
+      me.zoomShape = shape;
+      me.resetZoom();
+    }
     switch(me.User.view) {
     case 'sag': [me.brainW, me.brainH, me.brainD, me.brainWdim, me.brainHdim] = [s2v.sdim[1], s2v.sdim[2], s2v.sdim[0], s2v.wpixdim[1], s2v.wpixdim[2]]; break; // sagital
     case 'cor': [me.brainW, me.brainH, me.brainD, me.brainWdim, me.brainHdim] = [s2v.sdim[0], s2v.sdim[2], s2v.sdim[1], s2v.wpixdim[0], s2v.wpixdim[2]]; break; // coronal
