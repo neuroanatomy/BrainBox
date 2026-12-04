@@ -19,6 +19,18 @@ describe('The viewer zoom', function () {
     assert.include(zoomAt(noZoom(), 2, at, { x: 5, y: -5 }), { x: 0, y: -1 });
   });
 
+  it('can move within a frame wider than the box', function () {
+    const frame = { x: [-0.5, 1.5], y: [0, 1] };
+    const zoomed = (scale, x) => zoomAt(noZoom(), scale, at, { x, y: 0 }, frame);
+    // smaller than the frame: up to its edges
+    assert.closeTo(zoomed(1.2, 5).x, 0.3, 1e-9);
+    assert.closeTo(zoomed(1.2, -5).x, -0.5, 1e-9);
+    // larger: as far as its box allows
+    assert.include(zoomed(4, 5), { x: 0 });
+    assert.include(zoomed(4, -5), { x: -3 });
+    assert.deepStrictEqual(zoomAt(zoomed(1.2, 5), 0.5, at, { x: 0, y: 0 }, frame), noZoom());
+  });
+
   it('zooms in when scrolling up, faster for a trackpad pinch', function () {
     const scroll = wheelFactor({ deltaY: -10, deltaMode: 0, ctrlKey: false });
     assert.isAbove(scroll, 1);

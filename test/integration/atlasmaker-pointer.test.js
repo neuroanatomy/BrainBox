@@ -380,6 +380,48 @@ describe('TESTING MOUSE AND TOUCH ON THE VIEWER', function () {
     assert.deepEqual(viewer.pageErrors, []);
   }).timeout(U.longTimeout);
 
+  it('moves the zoomed image with Shift and scrolling, without changing the zoom', async function () {
+    const { page } = viewer;
+    const p = await canvasPoint(page, 0.5, 0.5);
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.wheel({ deltaY: -100 });
+    await page.waitForFunction(() => AtlasMakerWidget.zoom.scale > 1, { timeout: U.shortTimeout });
+    const before = await page.evaluate(() => AtlasMakerWidget.zoom);
+    await page.keyboard.down('Shift');
+    await page.mouse.wheel({ deltaX: 20, deltaY: 10 });
+    await page.keyboard.up('Shift');
+    await page.waitForFunction((x) => AtlasMakerWidget.zoom.x < x, { timeout: U.shortTimeout }, before.x);
+    const after = await page.evaluate(() => AtlasMakerWidget.zoom);
+    assert.strictEqual(after.scale, before.scale);
+    assert.isBelow(after.y, before.y);
+    assert.deepEqual(viewer.pageErrors, []);
+  }).timeout(U.longTimeout);
+
+  // eslint-disable-next-line max-statements
+  it('lets the zoomed image spread over the viewer area, beside its original box', async function () {
+    const { page } = viewer;
+    // a viewer much wider than the brain, as in fullscreen
+    await page.evaluate(() => {
+      AtlasMakerWidget.container.style.height = '300px';
+      AtlasMakerWidget.resizeWindow();
+      AtlasMakerWidget.container.scrollIntoView();
+    });
+    const box = await page.$eval('#resizable', (el) => el.getBoundingClientRect().toJSON());
+    const area = await page.$eval('#atlasmaker', (el) => el.getBoundingClientRect().toJSON());
+    assert.isAbove(area.right - box.right, 20, 'there is room beside the image');
+    const outside = { x: box.right + 10, y: box.top + (box.height / 2) };
+    const hit = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y).id, outside);
+    assert.notEqual(await hit(), 'canvas');
+    await page.mouse.move(box.left + (box.width / 2), outside.y);
+    for (let i = 0; i < 8; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.mouse.wheel({ deltaY: -100 });
+    }
+    await page.waitForFunction(() => AtlasMakerWidget.zoom.scale > 3, { timeout: U.shortTimeout });
+    assert.equal(await hit(), 'canvas');
+    assert.deepEqual(viewer.pageErrors, []);
+  }).timeout(U.longTimeout);
+
   // eslint-disable-next-line max-statements
   it('zooms with two fingers, without painting', async function () {
     const { page, cdp } = viewer;

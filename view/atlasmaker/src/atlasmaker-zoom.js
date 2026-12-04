@@ -1,5 +1,5 @@
 /*global AtlasMakerWidget*/
-/*! AtlasMaker: Zoom with the wheel or with two fingers */
+/*! AtlasMaker: Zoom with the wheel or with two fingers, and move the zoomed image */
 
 import zoomModule from '../../shared/zoom.js';
 
@@ -26,8 +26,20 @@ export const AtlasMakerZoom = {
     const me = AtlasMakerWidget;
     const box = me.container.querySelector('#resizable');
     me.zoom = noZoom();
+    // the room around the image changes with the window and in fullscreen
+    me.container.addEventListener('atlasmaker:resize', () => {
+      me.zoomAtClient(1, 0, 0);
+    });
 
     box.addEventListener('wheel', (e) => {
+      // with Shift, scrolling moves the zoomed image, as the content of a page
+      if(e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? 16 : 1;
+        me.zoomAtClient(1, e.clientX, e.clientY, -e.deltaX * unit, -e.deltaY * unit);
+
+        return;
+      }
       // an embed leaves plain scrolling to the page that hosts it
       if(me.embedMode && !e.ctrlKey && !e.metaKey) { return; }
       e.preventDefault();
@@ -46,6 +58,27 @@ export const AtlasMakerZoom = {
   },
 
   /**
+   * @function zoomFrame
+   * @desc The image's box, and how far (in pixels, negative to the left and
+   *       top) the viewer area, without the toolbar below it, extends around it
+   * @returns {object} { box, left, top, right, bottom }
+   */
+  zoomFrame: function () {
+    const me = AtlasMakerWidget;
+    const box = me.container.querySelector('#resizable').getBoundingClientRect();
+    const area = me.viewerBox || me.container;
+    const { left, top } = area.getBoundingClientRect();
+
+    return {
+      box,
+      left: Math.min(0, left - box.left),
+      top: Math.min(0, top - box.top),
+      right: Math.max(0, left + area.clientWidth - box.right),
+      bottom: Math.max(0, top + area.clientHeight - box.bottom)
+    };
+  },
+
+  /**
    * @function zoomAtClient
    * @desc Zoom around a point of the viewport, then move by (dx, dy) pixels
    * @param {number} factor Multiplies the zoom
@@ -57,12 +90,18 @@ export const AtlasMakerZoom = {
    */
   zoomAtClient: function (factor, clientX, clientY, dx = 0, dy = 0) {
     const me = AtlasMakerWidget;
-    const rect = me.container.querySelector('#resizable').getBoundingClientRect();
+    const { box: rect, left, top, right, bottom } = me.zoomFrame();
+    // a hidden viewer has no size to measure
+    if(!rect.width || !rect.height) { return; }
     me.setZoom(zoomAt(
       me.zoom,
       factor,
       { x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height },
-      { x: dx / rect.width, y: dy / rect.height }
+      { x: dx / rect.width, y: dy / rect.height },
+      {
+        x: [left / rect.width, 1 + (right / rect.width)],
+        y: [top / rect.height, 1 + (bottom / rect.height)]
+      }
     ));
   },
 
@@ -71,6 +110,12 @@ export const AtlasMakerZoom = {
     const layer = me.container.querySelector('#zoom-layer');
     me.zoom = zoom;
     layer.style.transform = zoom.scale === 1 ? '' : `translate(${100 * zoom.x}%, ${100 * zoom.y}%) scale(${zoom.scale})`;
+    // zoomed, the image may spread over the viewer area; this also clips
+    // what can be touched
+    const {left, top, right, bottom} = me.zoomFrame();
+    me.container.querySelector('#resizable').style.clipPath = zoom.scale === 1
+      ? ''
+      : `inset(${top}px ${-right}px ${-bottom}px ${left}px)`;
     // keeps the square cursor's outline thin
     layer.style.setProperty('--zoom', zoom.scale);
   },

@@ -12,7 +12,6 @@
 }
 #resizable {
     position: relative;
-    overflow: hidden;
     /* the viewer zooms the image itself: not the page */
     touch-action: none;
 }
