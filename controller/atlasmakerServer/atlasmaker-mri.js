@@ -339,7 +339,8 @@ const readNifti = async (mriPath) => {
   //testS2VTransformation(mri);
 
   // manually parsed information
-  mri.hdr = nii.slice(0, 352);
+  // a copy: a slice would keep the whole decompressed file in memory
+  mri.hdr = Buffer.from(nii.subarray(0, 352));
   mri.hdrSz = 352;
   mri.datatype = nii.readUInt16LE(70);
 
@@ -406,12 +407,12 @@ const _readMGZData = ({ mgh, mri, hdr }) => {
   const bpv = [1, 4, 0, 4, 2][hdr.type]; // bytes per voxel
 
   // keep the header
-  mri.hdr = mgh.slice(0, hdrSize);
+  mri.hdr = Buffer.from(mgh.subarray(0, hdrSize));
   mri.hdrSz = hdrSize;
 
   // keep the footer
   const ftrSz = mgh.length - hdrSize - sz * bpv;
-  mri.ftr = mgh.slice(hdrSize + sz * bpv);
+  mri.ftr = Buffer.from(mgh.subarray(hdrSize + sz * bpv));
 
   // print info
   // console.error("    mgh.length:", mgh.length);
