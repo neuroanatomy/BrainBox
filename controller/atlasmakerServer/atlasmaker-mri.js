@@ -4,10 +4,47 @@
 //========================================================================================
 
 const fs = require('fs');
+const os = require('os');
 const Struct = require('struct');
 const zlib = require('zlib');
 const { promisify } = require('util');
 const gunzip = promisify(zlib.gunzip);
+
+const MAX_PREALLOCATED = 2 ** 31; // bytes: a bigger size announced by a file is not trusted
+
+/**
+ * Decompress a gzip file into one buffer. `zlib.gunzip` keeps the chunks it
+ * produces and then concatenates them: for a 315 MB scan, 630 MB at the peak, and
+ * the process keeps that memory. The size is announced in the last 4 bytes of the
+ * file, so the buffer is allocated once and filled
+ * @param {Buffer} niigz The compressed file
+ * @returns {Promise<Buffer>} The decompressed file
+ */
+const gunzipInto = async (niigz) => {
+  const size = niigz.length >= 18 ? niigz.readUInt32LE(niigz.length - 4) : 0;
+  if (size === 0 || size > MAX_PREALLOCATED || size > niigz.length * 1100) { return gunzip(niigz); }
+  let out;
+  try {
+    out = Buffer.allocUnsafe(size);
+  } catch (err) {
+    return gunzip(niigz);
+  }
+  let position = 0;
+  let fits = true;
+  const stream = zlib.createGunzip();
+  stream.on('data', (chunk) => {
+    if (position + chunk.length > size) { fits = false; } else { chunk.copy(out, position); }
+    position += chunk.length;
+  });
+  await new Promise((resolve, reject) => {
+    stream.on('end', resolve);
+    stream.on('error', reject);
+    stream.end(niigz);
+  });
+
+  // several members, or a size that is not the announced one: the plain way
+  return fits && position === size ? out : gunzip(niigz);
+};
 const la = require('./atlasmaker-linalg');
 
 const NiiHdr = new Struct()
@@ -315,7 +352,75 @@ const _computeVolumeStats = ({ mri }) => {
   [mri.sum, mri.min, mri.max] = [sum, min, max];
 };
 
-const readNifti = async (mriPath) => {
+/**
+ * The voxels of a scan as the typed array of their datatype, without copying them
+ * when the buffer allows it (little-endian machine, offset a multiple of the size)
+ * @param {Buffer} nii The decompressed file
+ * @param {object} mri The scan, with datatype, vox_offset and dim
+ * @returns {?TypedArray} A view or a converted copy; null if the datatype is not handled
+ */
+const _voxelView = (nii, mri) => {
+  const types = {
+    4: [Int16Array, 'readInt16LE'],
+    8: [Uint32Array, 'readUInt32LE'],
+    16: [Float32Array, 'readFloatLE'],
+    64: [Float64Array, 'readDoubleLE'],
+    256: [Int8Array, 'readInt8'],
+    512: [Uint16Array, 'readUInt16LE']
+  };
+  const type = types[mri.datatype];
+  if (!type) { return null; }
+  const [TypedArr, reader] = type;
+  const n = mri.dim[0] * mri.dim[1] * mri.dim[2];
+  const start = nii.byteOffset + mri.vox_offset;
+  if (os.endianness() === 'LE' && start % TypedArr.BYTES_PER_ELEMENT === 0) {
+    return new TypedArr(nii.buffer, start, n);
+  }
+  const copy = new TypedArr(n);
+  const body = nii.subarray(mri.vox_offset);
+  for (let j = 0; j < n; j += 1) { copy[j] = body[reader](j * TypedArr.BYTES_PER_ELEMENT); }
+
+  return copy;
+};
+
+/**
+ * @param {TypedArray} view The voxels
+ * @returns {{sum: number, min: number, max: number}} Their sum, minimum and maximum
+ */
+const _rangeOf = (view) => {
+  let [sum, min, max] = [0, view[0], view[0]];
+  for (let i = 0; i < view.length; i += 1) {
+    const v = view[i];
+    sum += v;
+    if (v < min) { min = v; }
+    if (v > max) { max = v; }
+  }
+
+  return { sum, min, max };
+};
+
+/**
+ * Replace the voxels of a scan by 8-bit ones, scaled between its minimum and its
+ * maximum, the way the slices are drawn: a 7T float scan takes 79 MB instead of 315.
+ * Drawing them gives exactly the same image, since the scan is then scaled
+ * from 0 to 255 (min 0, max 255); the real range stays in dataMin and dataMax
+ * @param {Buffer} nii The decompressed file
+ * @param {object} mri The scan, with datatype, vox_offset and dim
+ * @returns {boolean} False if the datatype is not handled
+ */
+const _quantizeData = (nii, mri) => {
+  const view = _voxelView(nii, mri);
+  if (!view) { return false; }
+  const { sum, min, max } = _rangeOf(view);
+  const data = new Uint8Array(view.length);
+  const range = max - min;
+  for (let i = 0; i < view.length; i += 1) { data[i] = 255 * (view[i] - min) / range; }
+  [mri.data, mri.sum, mri.dataMin, mri.dataMax, mri.min, mri.max] = [data, sum, min, max, 0, 255];
+
+  return true;
+};
+
+const readNifti = async (mriPath, { forDisplay = false } = {}) => {
 
   /*
             readNifti
@@ -324,7 +429,7 @@ const readNifti = async (mriPath) => {
         */
 
   const niigz = await fs.promises.readFile(mriPath);
-  const nii = await gunzip(niigz);
+  const nii = await gunzipInto(niigz);
   const mri = {};
 
   // read header
@@ -344,7 +449,10 @@ const readNifti = async (mriPath) => {
   mri.hdrSz = 352;
   mri.datatype = nii.readUInt16LE(70);
 
-  // read binary data
+  // read binary data. A scan that is only drawn is kept as 8 bits
+  if (forDisplay && mri.datatype !== 2 && _quantizeData(nii, mri)) {
+    return (mri);
+  }
   if (!_readNiftiData({ nii, mri })) {
     throw (new Error('Cannot read nifti binary data'));
   }
@@ -626,17 +734,19 @@ const createNifti = (templateMRI) => {
   return Promise.resolve(mri);
 };
 
-const loadMRI = (mriPath) => {
+const loadMRI = (mriPath, options) => {
 
   /*
             loadMRI
-            input: path to an mri file, .nii.gz and .mgz formats are recognised
+            input: path to an mri file, .nii.gz and .mgz formats are recognised;
+                   options.forDisplay: a .nii.gz scan that will only be drawn is kept as
+                   8 bits (min 0, max 255; the real range is in dataMin and dataMax)
             output: an mri structure
         */
   const pr = new Promise(function (resolve, reject) {
     switch (filetypeFromFilename(mriPath)) {
     case 'nii.gz':
-      readNifti(mriPath)
+      readNifti(mriPath, options)
         .then(function (mri) {
           resolve(mri);
         })

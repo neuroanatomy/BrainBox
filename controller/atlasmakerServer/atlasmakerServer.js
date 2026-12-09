@@ -1012,7 +1012,8 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
     },
     _loadBrain: async function (brainPath) {
       try {
-        const mri = await amri.loadMRI(path.join(me.dataDirectory, brainPath));
+        // a brain is only drawn (and used as the template of new atlases): 8 bits are enough
+        const mri = await amri.loadMRI(path.join(me.dataDirectory, brainPath), { forDisplay: true });
         const brain = { path: brainPath, data: mri };
         me.Brains.push(brain);
 
