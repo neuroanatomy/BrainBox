@@ -244,7 +244,8 @@ const getDownloadLimits = (req, res) => {
 
 /**
  * Set the limits on the new MRI downloads a client may start an hour:
- * req.body.anonymous and req.body.user, whole numbers, 0 for no limit
+ * req.body.anonymous, req.body.user and req.body.cloud (anonymous visitors on
+ * Google Cloud addresses; optional), whole numbers, 0 for no limit
  * @param {object} req Request object
  * @param {object} res Response object
  * @returns {Promise<void>} Once answered

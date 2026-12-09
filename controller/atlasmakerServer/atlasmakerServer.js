@@ -11,6 +11,8 @@ const path = require('path');
 const keypress = require('keypress');
 
 const amri = require('./atlasmaker-mri');
+const { noiseSlice, noiseGzip } = require('./noise');
+const { isCloudAddress } = require('../network/cloud-ranges');
 const EmbedAccessService = require('../../services/EmbedAccessService');
 // withLock('mri'): the lock of the MRI documents, one table with the other
 // writers, the project saves and the admin tools (['project', 'mri'])
@@ -1166,9 +1168,35 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
       }
       me.updateVectorialAnnotations(data, sourceUS.User);
     },
+
+    /**
+     * Whether a connection gets noise instead of data: an anonymous visitor on a
+     * Google Cloud address (docs/cloud-crawler-treatment.md). A logged-in user
+     * never does, nor do the ones whose session is not known yet and who sent
+     * a cookie
+     * @param {object} userSocket The socket of the user
+     * @returns {boolean} True if the data sent to it must be noise
+     */
+    _isNoiseClient: function (userSocket) {
+      const us = me.getUserFromSocket(userSocket);
+      if (!us || !us.cloud) { return false; }
+      if (typeof us.sessionName === 'undefined' ? Boolean(us.cookie) : us.sessionName !== anonymousName) { return false; }
+      us.noised = (us.noised || 0) + 1;
+      if (us.noised === 1 || us.noised % 1000 === 0) {
+        tracer.log(`NOISE: ${us.noised} answers made of noise for ${us.uid}, anonymous on Google Cloud address ${us.ip}`);
+      }
+
+      return true;
+    },
+    _noiseSliceFor: function (brain, view) {
+      const { sdim } = brain.s2v;
+      const [width, height] = { sag: [sdim[1], sdim[2]], cor: [sdim[0], sdim[2]], axi: [sdim[0], sdim[1]] }[view];
+
+      return { data: noiseSlice(width, height) };
+    },
     sendSliceToUser: function (brain, view, slice, userSocket) {
       try {
-        const jpegImageData = me.drawSlice(brain, view, slice);
+        const jpegImageData = me._isNoiseClient(userSocket) ? me._noiseSliceFor(brain, view) : me.drawSlice(brain, view, slice);
         const length = jpegImageData.data.length + me.jpgTag.length;
         const bin = Buffer.concat([jpegImageData.data, me.jpgTag], length);
         userSocket.send(bin, { binary: true, mask: false });
@@ -1275,7 +1303,7 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
           }
 
           try {
-            const jpegImageData = me.drawSlice2(brain, atlas, view, slice); // TEST: to draw the server version of the atlas together with the anatomy
+            const jpegImageData = me._isNoiseClient(userSocket) ? me._noiseSliceFor(brain, view) : me.drawSlice2(brain, atlas, view, slice); // TEST: to draw the server version of the atlas together with the anatomy
             const length = jpegImageData.data.length + me.jpgTag.length;
             const bin = Buffer.concat([jpegImageData.data, me.jpgTag], length);
             userSocket.send(bin, { binary: true, mask: false });
@@ -1583,6 +1611,14 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
       }
     },
     sendAtlasToUser: function (atlas, userSocket, flagCompress) {
+      if (me._isNoiseClient(userSocket)) {
+        noiseGzip(atlas.data.length)
+          .then((noise) => userSocket.send(Buffer.concat([noise, me.niiTag]), { binary: true, mask: false }))
+          .catch((err) => tracer.log('WARNING: Cannot send noise to user. Maybe already disconnected?', err));
+        me._sendAtlasVectorialDataToUser([], userSocket);
+
+        return;
+      }
       me._sendAtlasVoxelDataToUser(atlas.data, userSocket, flagCompress);
       if (typeof atlas.vectorial === 'undefined') {
         atlas.vectorial = [];
@@ -2867,6 +2903,12 @@ data.vox_offset: ${me.Brains[i].data.vox_offset}
       me.uidcounter += 1;
 
       const newUS = { 'uid': 'u' + me.uidcounter, 'socket': ws };
+
+      // The address of a crawler on Google Cloud: its anonymous connections are
+      // given noise instead of data (see _isNoiseClient). The socket is read, not
+      // a header: the viewer socket reaches Node directly, so nobody can set it
+      newUS.ip = req && req.socket && req.socket.remoteAddress;
+      newUS.cloud = isCloudAddress(newUS.ip);
 
       // The session cookie the browser sent with the upgrade request: who the
       // user is, for the write access checks (never the username the client sends)

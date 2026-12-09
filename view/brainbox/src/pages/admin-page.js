@@ -26,7 +26,7 @@ const AdminPage = {
     const selectedText = ref([]);
     const selectProject = ref('');
 
-    const downloadLimits = ref({ anonymous: '', user: '' });
+    const downloadLimits = ref({ anonymous: '', user: '', cloud: '' });
     const downloadLimitsError = ref('');
     const downloadLimitsResult = ref('');
 
@@ -142,7 +142,8 @@ const AdminPage = {
       try {
         const { limits } = await postJSON('/admin/json/download-limits', {
           anonymous: toNumber(downloadLimits.value.anonymous),
-          user: toNumber(downloadLimits.value.user)
+          user: toNumber(downloadLimits.value.user),
+          cloud: toNumber(downloadLimits.value.cloud)
         });
         downloadLimits.value = limits;
         downloadLimitsResult.value = 'Saved: in force now, and kept when the server restarts.';

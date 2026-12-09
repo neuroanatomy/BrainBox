@@ -56,33 +56,52 @@ describe('TESTING /admin/json/download-limits', function () {
     const res = await chai.request(U.serverURL).get(URL)
       .query({ token: adminToken });
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(res.body, { success: true, limits: { anonymous: 20, user: 200 } });
+    assert.deepEqual(res.body, { success: true, limits: { anonymous: 20, user: 200, cloud: 2 } });
   });
 
   it('sets them, in force at once and kept in the database', async function () {
     const res = await chai.request(U.serverURL).post(URL)
       .query({ token: adminToken })
-      .send({ anonymous: 5, user: 50 });
+      .send({ anonymous: 5, user: 50, cloud: 1 });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.deepEqual(res.body.limits, { anonymous: 5, user: 50 });
-    assert.deepEqual(downloadLimit.limits(), { anonymous: 5, user: 50 });
+    assert.deepEqual(res.body.limits, { anonymous: 5, user: 50, cloud: 1 });
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 5, user: 50, cloud: 1 });
 
     const doc = await settings().findOne({ _id: 'downloadLimits' });
-    assert.include(doc, { anonymous: 5, user: 50, modifiedBy: 'foo' });
+    assert.include(doc, { anonymous: 5, user: 50, cloud: 1, modifiedBy: 'foo' });
 
     // as after a restart
     downloadLimit.reset();
-    assert.deepEqual(downloadLimit.limits(), { anonymous: 20, user: 200 });
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 20, user: 200, cloud: 2 });
     await downloadLimit.load(U.getNativeDB());
-    assert.deepEqual(downloadLimit.limits(), { anonymous: 5, user: 50 });
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 5, user: 50, cloud: 1 });
   });
 
   it('accepts 0, for no limit', async function () {
     const res = await chai.request(U.serverURL).post(URL)
       .query({ token: adminToken })
-      .send({ anonymous: 0, user: 0 });
+      .send({ anonymous: 0, user: 0, cloud: 0 });
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(downloadLimit.limits(), { anonymous: 0, user: 0 });
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 0, user: 0, cloud: 0 });
+  });
+
+  it('keeps the limit of the cloud tier when a client leaves it out', async function () {
+    await chai.request(U.serverURL).post(URL)
+      .query({ token: adminToken })
+      .send({ anonymous: 5, user: 50, cloud: 1 });
+    const res = await chai.request(U.serverURL).post(URL)
+      .query({ token: adminToken })
+      .send({ anonymous: 6, user: 60 });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.limits, { anonymous: 6, user: 60, cloud: 1 });
+  });
+
+  it('refuses a cloud limit that is not a whole number', async function () {
+    const res = await chai.request(U.serverURL).post(URL)
+      .query({ token: adminToken })
+      .send({ anonymous: 5, user: 50, cloud: -1 });
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 20, user: 200, cloud: 2 });
   });
 
   for (const [name, body] of [
@@ -96,7 +115,7 @@ describe('TESTING /admin/json/download-limits', function () {
         .query({ token: adminToken })
         .send(body);
       assert.equal(res.statusCode, 400, JSON.stringify(res.body));
-      assert.deepEqual(downloadLimit.limits(), { anonymous: 20, user: 200 });
+      assert.deepEqual(downloadLimit.limits(), { anonymous: 20, user: 200, cloud: 2 });
       assert.isNull(await settings().findOne({ _id: 'downloadLimits' }));
     });
   }

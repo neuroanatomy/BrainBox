@@ -209,6 +209,7 @@ describe('TESTING THE ADMIN PAGE', function () {
     await page.goto(`${U.serverURL}/admin`);
     await page.waitForFunction(() => document.querySelector('#download-limits input[name=anonymous]')?.value === '20', { timeout: U.mediumTimeout });
     assert.equal(await page.$eval('#download-limits input[name=user]', (el) => el.value), '200');
+    assert.equal(await page.$eval('#download-limits input[name=cloud]', (el) => el.value), '2');
 
     // the boxes follow the dark theme: the text is not white on white
     const colors = await page.$$eval('#download-limits input', (els) => els.map((el) => {
@@ -221,7 +222,7 @@ describe('TESTING THE ADMIN PAGE', function () {
       assert.notEqual(backgroundColor, color, 'text of the colour of its box');
     }
 
-    for (const [name, value] of [['anonymous', '7'], ['user', '70']]) {
+    for (const [name, value] of [['anonymous', '7'], ['user', '70'], ['cloud', '1']]) {
       // eslint-disable-next-line no-await-in-loop
       await page.$eval(`#download-limits input[name=${name}]`, (el) => { el.value = ''; });
       // eslint-disable-next-line no-await-in-loop
@@ -230,10 +231,10 @@ describe('TESTING THE ADMIN PAGE', function () {
     await page.click('#download-limits button');
     await page.waitForSelector('#download-limits .result', { timeout: U.mediumTimeout });
 
-    assert.deepEqual(downloadLimit.limits(), { anonymous: 7, user: 70 });
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 7, user: 70, cloud: 1 });
     const doc = await U.getNativeDB().collection('settings')
       .findOne({ _id: 'downloadLimits' });
-    assert.include(doc, { anonymous: 7, user: 70, modifiedBy: U.testingCredentials.username });
+    assert.include(doc, { anonymous: 7, user: 70, cloud: 1, modifiedBy: U.testingCredentials.username });
   }).timeout(U.longTimeout);
 
   it('shows why a limit is refused', async function () {
@@ -241,6 +242,6 @@ describe('TESTING THE ADMIN PAGE', function () {
     await page.type('#download-limits input[name=anonymous]', '-3');
     await page.click('#download-limits button');
     await page.waitForSelector('#download-limits .error', { timeout: U.mediumTimeout });
-    assert.deepEqual(downloadLimit.limits(), { anonymous: 7, user: 70 });
+    assert.deepEqual(downloadLimit.limits(), { anonymous: 7, user: 70, cloud: 1 });
   }).timeout(U.longTimeout);
 });

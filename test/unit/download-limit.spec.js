@@ -13,14 +13,15 @@ describe('download-limit', function () {
   let previous;
 
   beforeEach(function () {
-    previous = { anonymous: process.env.DOWNLOADS_PER_HOUR_ANONYMOUS, user: process.env.DOWNLOADS_PER_HOUR_USER };
+    previous = { anonymous: process.env.DOWNLOADS_PER_HOUR_ANONYMOUS, user: process.env.DOWNLOADS_PER_HOUR_USER, cloud: process.env.DOWNLOADS_PER_HOUR_CLOUD };
+    delete process.env.DOWNLOADS_PER_HOUR_CLOUD;
     delete process.env.DOWNLOADS_PER_HOUR_ANONYMOUS;
     delete process.env.DOWNLOADS_PER_HOUR_USER;
     downloadLimit.reset();
   });
 
   afterEach(function () {
-    for (const [name, value] of [['DOWNLOADS_PER_HOUR_ANONYMOUS', previous.anonymous], ['DOWNLOADS_PER_HOUR_USER', previous.user]]) {
+    for (const [name, value] of [['DOWNLOADS_PER_HOUR_ANONYMOUS', previous.anonymous], ['DOWNLOADS_PER_HOUR_USER', previous.user], ['DOWNLOADS_PER_HOUR_CLOUD', previous.cloud]]) {
       if (typeof value === 'undefined') {
         delete process.env[name];
       } else {
@@ -71,6 +72,40 @@ describe('download-limit', function () {
     assert.isAbove(downloadLimit.take(req('1.1.1.1', 'alice'), 300), 0);
     assert.strictEqual(downloadLimit.take(req('1.1.1.1', 'bob'), 301), 0);
     assert.strictEqual(downloadLimit.take(req('1.1.1.1'), 302), 0, 'anonymous at the same address has its own count');
+  });
+
+  describe('the cloud tier', function () {
+    // 34.122.173.216 and 23.251.146.115 are Google Cloud addresses (they crawled the server on 9 December 2026)
+    it('gives an anonymous visitor on a Google Cloud address 2 an hour', function () {
+      assert.strictEqual(downloadLimit.take(req('34.122.173.216'), 0), 0);
+      assert.strictEqual(downloadLimit.take(req('34.122.173.216'), 1), 0);
+      assert.isAbove(downloadLimit.take(req('34.122.173.216'), 2), 0);
+    });
+
+    it('also for the IPv4 address in its IPv6 form', function () {
+      downloadLimit.take(req('::ffff:23.251.146.115'), 0);
+      downloadLimit.take(req('::ffff:23.251.146.115'), 1);
+      assert.isAbove(downloadLimit.take(req('::ffff:23.251.146.115'), 2), 0);
+    });
+
+    it('leaves other addresses at the anonymous limit', function () {
+      for (let i = 0; i < 20; i += 1) {
+        assert.strictEqual(downloadLimit.take(req('78.196.95.172'), i), 0, `download ${i + 1}`);
+      }
+    });
+
+    it('never applies to a logged-in user, whatever their address', function () {
+      for (let i = 0; i < 50; i += 1) {
+        assert.strictEqual(downloadLimit.take(req('34.122.173.216', 'alice'), i), 0, `download ${i + 1}`);
+      }
+    });
+
+    it('is set by the environment, and 0 is no limit', function () {
+      process.env.DOWNLOADS_PER_HOUR_CLOUD = '0';
+      for (let i = 0; i < 100; i += 1) {
+        assert.strictEqual(downloadLimit.take(req('34.122.173.216'), i), 0);
+      }
+    });
   });
 
   it('has no limit when set to 0', function () {
