@@ -6,7 +6,10 @@
  * @returns object
  */
 
+import levelsModule from '../../shared/levels.js';
 import { setData } from '../../shared/domData.js';
+
+const { isDefault, lookupTable, applyLookupTable } = levelsModule;
 
 export const AtlasMakerDraw = {
 
@@ -74,9 +77,6 @@ export const AtlasMakerDraw = {
 
     me.canvas.width = me.brainW;
     me.canvas.height = me.brainH*me.brainHdim/me.brainWdim;
-    me.brainOffcn.width = me.brainW;
-    me.brainOffcn.height = me.brainH;
-    // me.brainPix = me.brainOfftx.getImageData(0, 0, me.brainOffcn.width, me.brainOffcn.height); UNUSED!!
 
     if(me.User.slice === null || me.User.slice >= me.brainD-1) { me.User.slice = parseInt(me.brainD/2, 10); }
 
@@ -210,9 +210,37 @@ export const AtlasMakerDraw = {
 
       // me.nearestNeighbour(me.context);
 
-      me.context.drawImage(me.brainImg.img, 0, 0, me.brainW, me.brainH*me.brainHdim/me.brainWdim);
+      me.context.drawImage(me.leveledBrainImage(), 0, 0, me.brainW, me.brainH*me.brainHdim/me.brainWdim);
       me.drawAtlasImage(view, slice);
+      // for the histogram of the Adjust tool
+      me.container.dispatchEvent(new CustomEvent('atlasmaker:braindrawn'));
     }
+  },
+
+  /**
+   * The current MRI slice with the levels of the Adjust tool applied. The
+   * annotation is not changed. The pixels are only computed again for a new
+   * slice or new levels, not at every redraw (painting)
+   * @function leveledBrainImage
+   * @returns {HTMLImageElement|HTMLCanvasElement} The image to draw
+   */
+  leveledBrainImage: function () {
+    const me = AtlasMakerWidget;
+    const { img } = me.brainImg;
+    if(isDefault(me.levels)) { return img; }
+
+    const key = [me.levels.black, me.levels.gamma, me.levels.white].join(' ');
+    if(!me.leveled || me.leveled.img !== img || me.leveled.key !== key) {
+      me.brainOffcn.width = img.width;
+      me.brainOffcn.height = img.height;
+      me.brainOfftx.drawImage(img, 0, 0);
+      const pixels = me.brainOfftx.getImageData(0, 0, img.width, img.height);
+      applyLookupTable(pixels.data, lookupTable(me.levels));
+      me.brainOfftx.putImageData(pixels, 0, 0);
+      me.leveled = { img, key };
+    }
+
+    return me.brainOffcn;
   },
 
   /**

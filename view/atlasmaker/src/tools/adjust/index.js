@@ -1,28 +1,12 @@
 /* global AtlasMakerWidget */
-import { getData, setData } from '../../../../shared/domData.js';
 import html from './index.html';
+import levelsModule from '../../../../shared/levels.js';
+import { setData } from '../../../../shared/domData.js';
 
-/**
- * Apply brightness and contrast to the MRI canvas
- * (`-webkit-filter` is only an alias of `filter` in current browsers)
- * @param {number} b Brightness, 1 for unchanged
- * @param {number} c Contrast, 1 for unchanged
- * @returns {void}
- */
-const setCanvasFilter = (b, c) => {
-  document.getElementById('canvas').style.filter = 'brightness(' + b + ') contrast(' + c + ')';
-};
-
-/**
- * The brightness and contrast the MRI canvas has now: the panel is created
- * anew each time the tool is picked, and its sliders start from them
- * @returns {object} { b, c }, 1 for unchanged
- */
-const getCanvasFilter = () => {
-  const m = document.getElementById('canvas').style.filter.match(/brightness\(([\d.]+)\)\s*contrast\(([\d.]+)\)/);
-
-  return m ? { b: parseFloat(m[1]), c: parseFloat(m[2]) } : { b: 1, c: 1 };
-};
+const {
+  DEFAULT_LEVELS, setLevel, midpoint, gammaFromMidpoint, histogram,
+  brightnessOf, withBrightness, contrastOf, withContrast
+} = levelsModule;
 
 /**
  * Set a slider's value and move its thumb there
@@ -59,33 +43,116 @@ AtlasMakerWidget.slider(document.getElementById('alphaLevel'), function (x) {
 
 setSlider('alphaLevel', AtlasMakerWidget.alphaLevel * 100);
 
-// Brightness
-AtlasMakerWidget.slider(document.getElementById('minLevel'), function (x) {
-  const minLevelElem = document.getElementById('minLevel');
-  setData(minLevelElem, {val: x});
-  minLevelElem.querySelector('.thumb').style.left = x + '%';
+// Histogram and levels of the MRI
+const histogramCanvas = document.getElementById('histogram');
+const track = document.getElementById('levelsTrack');
+// the pixels of the slice are read in a canvas of their own
+const sliceCanvas = document.createElement('canvas');
+const sliceContext = sliceCanvas.getContext('2d', { willReadFrequently: true });
+let histogramImg = null;
 
-  const b = (2 * x / 100);
-  const maxLevel = document.getElementById('maxLevel');
-  const c = (2 * getData(maxLevel, 'val') / 100);
-  setCanvasFilter(b, c);
+/**
+ * Draw the histogram of the slice shown, as received: the levels do not change it
+ * @returns {void}
+ */
+const drawHistogram = () => {
+  const { img } = AtlasMakerWidget.brainImg;
+  if (!img || img === histogramImg) { return; }
+  histogramImg = img;
+  sliceCanvas.width = img.width;
+  sliceCanvas.height = img.height;
+  sliceContext.drawImage(img, 0, 0);
+  const counts = histogram(sliceContext.getImageData(0, 0, img.width, img.height).data);
+  // the black around the head, or a few very frequent values, would flatten
+  // everything else: the scale is set by the 5th tallest bar above black, and
+  // the taller ones are cut at the top
+  const top = Math.max(1, 1.25 * counts.slice(4).sort((a, b) => b - a)[4]);
+
+  const context = histogramCanvas.getContext('2d');
+  const { width, height } = histogramCanvas;
+  context.clearRect(0, 0, width, height);
+  context.fillStyle = '#ccc';
+  counts.forEach((n, v) => {
+    const h = Math.min(height, height * n / top);
+    context.fillRect(v, height - h, 1, h);
+  });
+  // tests wait on it, as the pixels alone don't tell which slice they are from
+  histogramCanvas.dataset.slice = AtlasMakerWidget.brainImg.slice;
+};
+
+/**
+ * Show the levels in the handles, and in the brightness and contrast sliders
+ * @returns {void}
+ */
+const showLevels = () => {
+  const { levels } = AtlasMakerWidget;
+  const positions = { black: levels.black, gamma: midpoint(levels), white: levels.white };
+  for (const [name, value] of Object.entries(positions)) {
+    // a level outside the histogram keeps its handle at the end of it
+    const position = Math.min(255, Math.max(0, value));
+    track.querySelector(`[data-level="${name}"]`).style.left = (position * 100 / 255) + '%';
+  }
+  setSlider('minLevel', brightnessOf(levels));
+  setSlider('maxLevel', contrastOf(levels));
+};
+
+const applyLevels = (levels) => {
+  AtlasMakerWidget.levels = levels;
+  showLevels();
+  AtlasMakerWidget.drawImages();
+};
+
+const changeLevel = (name, value) => { applyLevels(setLevel(AtlasMakerWidget.levels, name, value)); };
+
+// Brightness and contrast: black and white seen as a centre and a width
+AtlasMakerWidget.slider(document.getElementById('minLevel'), (x) => {
+  applyLevels(withBrightness(AtlasMakerWidget.levels, x));
+});
+AtlasMakerWidget.slider(document.getElementById('maxLevel'), (x) => {
+  applyLevels(withContrast(AtlasMakerWidget.levels, x));
 });
 
-setSlider('minLevel', getCanvasFilter().b * 100 / 2);
+// the handle nearest to where the track is pressed follows the pointer
+let dragged = null;
+const valueAt = (clientX) => {
+  const r = track.getBoundingClientRect();
 
-// Contrast
-AtlasMakerWidget.slider(document.getElementById('maxLevel'), function (x) {
-  const maxLevelElem = document.getElementById('maxLevel');
-  setData(maxLevelElem, {val: x});
-  maxLevelElem.querySelector('.thumb').style.left = x + '%';
+  return Math.min(255, Math.max(0, (clientX - r.left) * 255 / r.width));
+};
+const moveHandle = (ev) => {
+  const value = valueAt(ev.clientX);
+  changeLevel(dragged, dragged === 'gamma' ? gammaFromMidpoint(AtlasMakerWidget.levels, value) : value);
+};
+track.addEventListener('pointerdown', (ev) => {
+  ev.preventDefault();
+  const distance = (handle) => {
+    const r = handle.getBoundingClientRect();
 
-  const minLevel = document.getElementById('minLevel');
-  const b = (2 * getData(minLevel, 'val') / 100);
-  const c = (2 * x / 100);
-  setCanvasFilter(b, c);
+    return Math.abs(ev.clientX - (r.left + (r.width / 2)));
+  };
+  dragged = [...track.querySelectorAll('[data-level]')]
+    .sort((a, b) => distance(a) - distance(b))[0].dataset.level;
+  track.setPointerCapture(ev.pointerId);
 });
+track.addEventListener('pointermove', (ev) => { if (dragged) { moveHandle(ev); } });
+track.addEventListener('pointerup', () => { dragged = null; });
+track.addEventListener('pointercancel', () => { dragged = null; });
 
-setSlider('maxLevel', getCanvasFilter().c * 100 / 2);
+histogramCanvas.addEventListener('dblclick', () => { applyLevels({ ...DEFAULT_LEVELS }); });
+
+// the histogram follows the slice, as long as the panel is there
+const { container } = AtlasMakerWidget;
+const onBrainDrawn = () => {
+  if (el.isConnected) {
+    drawHistogram();
+  } else {
+    container.removeEventListener('atlasmaker:braindrawn', onBrainDrawn);
+  }
+};
+container.addEventListener('atlasmaker:braindrawn', onBrainDrawn);
+
+showLevels();
+drawHistogram();
 
 const observer = new MutationObserver(function (mutations) {
   mutations.forEach(function (mutation) {

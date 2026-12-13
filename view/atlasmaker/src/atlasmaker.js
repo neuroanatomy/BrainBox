@@ -83,7 +83,8 @@ const me = {
   context: null, // [CanvasRenderingContext2D], canvas rendering context for brain and atlas mri
   brainOffcn: null, // [canvas] offscreen canvas for brain mri
   brainOfftx: null, // [CanvasRenderingContext2D] offscreen canvas rendering context for brain mri
-  // brainPix: null, // [ImageData]: pixels of the current brain image UNUSED: REMOVE!! HAD THE ROLE OF brainImg?
+  levels: { black: 0, gamma: 1, white: 255 }, // levels of the MRI, set with the Adjust tool
+  leveled: null, // {img, key}, the slice and levels drawn in brainOffcn
   brainW: null, // integer, width of the brain image (one of the dimensions of the voxel matrix)
   brainH: null, // integer, height of the brain image
   brainD: null, // integer, depth of the brain image: number of slices
@@ -380,7 +381,7 @@ const me = {
   _createOffscreenCanvases: function () {
     // Create offscreen canvases for mri and atlas
     me.brainOffcn = document.createElement('canvas');
-    me.brainOfftx = me.brainOffcn.getContext('2d');
+    me.brainOfftx = me.brainOffcn.getContext('2d', { willReadFrequently: true });
     me.atlasOffcn = document.createElement('canvas');
     me.atlasOfftx = me.atlasOffcn.getContext('2d');
   },

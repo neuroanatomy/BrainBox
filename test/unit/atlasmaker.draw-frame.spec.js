@@ -28,6 +28,8 @@ const makeWidget = (log) => {
     brainHdim: 2,
     brainImg: { img: {}, view: 'sag', slice: 10 },
     flagLoadingImg: { loading: false, view: 'sag', slice: 10 },
+    levels: { black: 0, gamma: 1, white: 255 },
+    container: { dispatchEvent: () => true },
     User: { view: 'sag', slice: 10 },
     displayInformation: () => log.push('info'),
     drawAtlasImage: (view, slice) => log.push(`atlas ${view} ${slice}`),
