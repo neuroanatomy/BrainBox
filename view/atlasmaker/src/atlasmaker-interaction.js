@@ -1168,6 +1168,23 @@ export const AtlasMakerInteraction = {
    */
   sendSectionToRender3D: function () {
     const me = AtlasMakerWidget;
+    // the slider changes the slice many times a second, the rendering follows once per frame
+    if(!me.render3DLive || me._sectionPushScheduled) { return; }
+    me._sectionPushScheduled = true;
+    window.requestAnimationFrame(() => {
+      me._sectionPushScheduled = false;
+      me._pushSectionToRender3D();
+    });
+  },
+
+  _sectionPushScheduled: false,
+
+  /**
+   * @function _pushSectionToRender3D
+   * @returns {void}
+   */
+  _pushSectionToRender3D: function () {
+    const me = AtlasMakerWidget;
     const target = me.getRender3DWindow();
     if(!target) { return; }
     try {

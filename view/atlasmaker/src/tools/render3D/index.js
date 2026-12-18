@@ -18,6 +18,14 @@ const { sectionBox } = sectionModule;
 const { sectionContour } = contourModule;
 
 let camera, renderer, scene, trackball;
+
+// The scene is drawn when something changed, not at every frame: a mesh of a million
+// triangles drawn 60 times a second, for nothing, takes the thread and the graphics
+// of the viewer that opened this window (they are the same).
+let needsRender = true;
+const requestRender = () => { needsRender = true; };
+let sectionDirty = false; // the viewer sent a section, not shown yet
+let renders = 0; // how many times the scene was drawn, for the tests
 let contourMaterial; // its material, which has to know the size of the window
 let htmlMesh;
 let world; // the group of everything in volume coordinates, put where the mesh is centered
@@ -48,6 +56,7 @@ const onWindowResize = () => {
   camera.updateProjectionMatrix();
   updatePanelPosition();
   if (contourMaterial) { contourMaterial.resolution.set(W, H); }
+  requestRender();
 };
 
 // polygonOffset: the contour lies on the surface, it has to win over it
@@ -85,6 +94,7 @@ const setLabelColors = (colors, names) => {
   labelColors = colors || {};
   labelNames = names || {};
   labelMaterials.forEach((material, label) => { material.color.copy(colorOf(label)); });
+  requestRender();
 };
 
 // The list of the parts: the labels that have a mesh
@@ -144,6 +154,7 @@ const contourOfChunks = (axis, where) => {
 // eslint-disable-next-line max-statements
 const updateSection = () => {
   if (!sectionSlab || !volume) { return; }
+  requestRender();
   if (!section || !sectionVisible) {
     sectionSlab.visible = false;
     contourLine.visible = false;
@@ -158,7 +169,13 @@ const updateSection = () => {
   const segments = contourOfChunks(section.axis, center[section.axis]);
   contourSegments = segments.length / 6;
   contourLine.visible = contourSegments > 0;
-  if (contourSegments > 0) { contourLine.geometry.setPositions(segments); }
+  if (contourSegments > 0) {
+    // new buffers, and the old ones freed: setPositions on the geometry would leave them in the graphics memory
+    const geometry = new LineSegmentsGeometry();
+    geometry.setPositions(segments);
+    contourLine.geometry.dispose();
+    contourLine.geometry = geometry;
+  }
 };
 
 // eslint-disable-next-line max-statements
@@ -185,26 +202,35 @@ const createSection = () => {
 };
 
 // The viewer tells which section it shows, now and each time it changes
+// (drawn at the next frame: the viewer sends one at each step of its slider)
 window.setRender3DSection = (plane) => {
   section = plane;
-  updateSection();
+  sectionDirty = true;
 };
 
 // what is drawn, for the tests
-window.render3DSectionState = () => ({
-  section,
-  visible: Boolean(sectionSlab && sectionSlab.visible),
-  chunks: chunkMeshes.size,
-  labels: [...chunkMeshes.values()].reduce((out, chunk) => ({ ...out, [chunk.userData.label]: chunk.material.color.getHex() }), {}),
-  shading: activeShading,
-  hidden: partsPanel ? [...partsPanel.hidden].sort((a, b) => a - b) : [],
-  visibleLabels: [...new Set([...chunkMeshes.values()].filter((chunk) => chunk.visible).map((chunk) => chunk.userData.label))].sort((a, b) => a - b),
-  triangles: [...chunkMeshes.values()].reduce((n, chunk) => n + chunk.geometry.index.count / 3, 0),
-  contourSegments: contourLine && contourLine.visible ? contourSegments : 0,
-  position: sectionSlab ? sectionSlab.position.toArray() : null,
-  scale: sectionSlab ? sectionSlab.scale.toArray() : null,
-  color: sectionSlab ? sectionSlab.material.color.getHex() : null
-});
+window.render3DSectionState = () => {
+  if (sectionDirty) {
+    sectionDirty = false;
+    updateSection();
+  }
+
+  return {
+    section,
+    visible: Boolean(sectionSlab && sectionSlab.visible),
+    chunks: chunkMeshes.size,
+    renders,
+    labels: [...chunkMeshes.values()].reduce((out, chunk) => ({ ...out, [chunk.userData.label]: chunk.material.color.getHex() }), {}),
+    shading: activeShading,
+    hidden: partsPanel ? [...partsPanel.hidden].sort((a, b) => a - b) : [],
+    visibleLabels: [...new Set([...chunkMeshes.values()].filter((chunk) => chunk.visible).map((chunk) => chunk.userData.label))].sort((a, b) => a - b),
+    triangles: [...chunkMeshes.values()].reduce((n, chunk) => n + chunk.geometry.index.count / 3, 0),
+    contourSegments: contourLine && contourLine.visible ? contourSegments : 0,
+    position: sectionSlab ? sectionSlab.position.toArray() : null,
+    scale: sectionSlab ? sectionSlab.scale.toArray() : null,
+    color: sectionSlab ? sectionSlab.material.color.getHex() : null
+  };
+};
 
 const askViewerForSection = () => {
   try {
@@ -257,6 +283,7 @@ const createShadingPanel = () => {
       return;
     }
     activeShading = mode;
+    requestRender();
     chunkMeshes.forEach((chunk) => {
       chunk.material = materialFor(chunk.userData.label);
       chunk.material.needsUpdate = true;
@@ -316,6 +343,7 @@ const createScene = (meshCenter) => {
   scene.add(hemiLight);
 
   trackball = new TrackballControls(camera, renderer.domElement);
+  trackball.addEventListener('change', requestRender);
 
   window.addEventListener('resize', onWindowResize, false);
 
@@ -355,6 +383,7 @@ const createScene = (meshCenter) => {
     raycaster.setFromCamera(pointer, camera);
     const intersects = raycaster.intersectObject(htmlMesh, false);
     if (intersects.length > 0) {
+      requestRender();
       const [{uv}] = intersects;
       htmlMesh.dispatchEvent({ type: event.type, data: new THREE.Vector2(uv.x, 1 - uv.y) });
 
@@ -461,14 +490,18 @@ const firstCenter = (chunks) => {
   return box.getCenter(new THREE.Vector3());
 };
 
-const render = () => {
-  renderer.render(scene, camera);
-  trackball.update();
-};
-
 const animate = () => {
   requestAnimationFrame(animate);
-  render();
+  if (sectionDirty) {
+    sectionDirty = false;
+    updateSection();
+  }
+  trackball.update();
+  if (needsRender) {
+    needsRender = false;
+    renders += 1;
+    renderer.render(scene, camera);
+  }
 };
 
 // eslint-disable-next-line max-statements

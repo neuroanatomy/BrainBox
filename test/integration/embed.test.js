@@ -732,10 +732,22 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         const thin = first.scale.indexOf(Math.min(...first.scale));
         assert.strictEqual(thin, expected.axis);
 
+        // a scene that does not change is not drawn again and again
+        await U.delay(400);
+        const idleA = (await frameState()).renders;
+        await U.delay(400);
+        assert.strictEqual((await frameState()).renders, idleA, 'nothing changed: nothing is drawn');
+
         // another slice moves the slab, by that many voxels
         await page.evaluate(() => window.AtlasMakerWidget.changeSlice(window.AtlasMakerWidget.User.slice + 10));
+        await page.waitForFunction((voxel) => {
+          const state = document.querySelector('#render3d-frame').contentWindow.render3DSectionState();
+
+          return Math.abs(state.section.voxel - voxel) === 10;
+        }, { timeout: U.mediumTimeout }, first.section.voxel);
         const moved = await frameState();
         assert.strictEqual(Math.abs(moved.section.voxel - first.section.voxel), 10);
+        assert.isAbove(moved.renders, idleA, 'a new section is drawn');
         assert.strictEqual(moved.contourSegments, 0, 'ten slices away the plane no longer meets the mask');
         assert.isAbove(Math.abs(moved.position[expected.axis] - first.position[expected.axis]), 0);
       } finally {
