@@ -555,6 +555,7 @@ const me = {
     me.toggle(document.getElementById('fill'), me.toggleFill);
     me.toggle(document.getElementById('fullscreen'), me.toggleFullscreen);
     me.chose3state(document.getElementById('text'), me.toggleTextInput);
+    me.restoreTextInput();
     me.push(document.getElementById('3drender'), me.render3D);
     me.push(document.getElementById('link'), me.link);
     me.push(document.getElementById('upload'), me.upload);
@@ -885,6 +886,7 @@ const me = {
     const labels = await res.json();
     me.configureOntology(labels);
     me.User.penValue=me.ontology.labels[0].value;
+    me.rememberMRI({ atlas: me.atlasFilename });
 
     // inform other connected users of the changes
     console.log('====> Inform server of my settings');

@@ -129,6 +129,13 @@ if (isEmptyObject(mriInfo)) {
 
   AtlasMakerWidget.setViewerState({ state: 'loading' });
 
+  // resume on the annotation edited last time (see AtlasMakerWidget.rememberMRI)
+  const savedAtlas = BrainBox.savedMRI(mriInfo.url).atlas;
+  const savedIndex = savedAtlas && mriInfo.mri && mriInfo.mri.atlas
+    ? mriInfo.mri.atlas.findIndex((a) => a.filename === savedAtlas)
+    : -1;
+  if (savedIndex > 0 && !params.annotationItemIndex) { params.annotationItemIndex = savedIndex; }
+
   // Load data
   BrainBox.initBrainBox()
     .then(() => {
@@ -272,7 +279,7 @@ if (isEmptyObject(mriInfo)) {
       });
       // volume annotations table: select the first row by default
       // (a line deselecting 'table#annotationsg' was dropped here: the selector matched nothing)
-      selectRow('table#annotations tr', 1);
+      selectRow('table#annotations tr', Math.max(savedIndex, 0) + 1);
       makeAnnotationsSortable(volAnnParam.table, selectedOptionText(1), (i) => (volAnnParam.info.mri.atlas[i] || {}).modified);
 
       // Bind text annotations

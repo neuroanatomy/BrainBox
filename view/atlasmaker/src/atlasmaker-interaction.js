@@ -281,6 +281,7 @@ export const AtlasMakerInteraction = {
       break;
     }
     me.sendUserDataMessage(JSON.stringify({ 'view':me.User.view }));
+    me.rememberMRI({ view: me.User.view, slice: null });
     me.configureBrainImage();
     me.configureAtlasImage();
     me.resizeWindow();
@@ -365,6 +366,7 @@ export const AtlasMakerInteraction = {
     if(!me.isViewerReady()) { return; }
     me.User.slice = x;
     me.sendUserDataMessage(JSON.stringify({ 'slice':me.User.slice }));
+    me.rememberMRI({ slice: me.User.slice });
     me.sendSectionToRender3D();
     me.drawImages();
   },
@@ -422,6 +424,45 @@ export const AtlasMakerInteraction = {
      */
   toggleTextInput: function (mode) {
     const area = AtlasMakerWidget._getTextArea();
+    if (area) { area.show(mode); }
+    try { localStorage.setItem('AtlasMaker.textInputMode', mode); } catch (e) { /* storage unavailable */ }
+  },
+
+  /**
+     * @function rememberMRI
+     * @desc Keep, in localStorage, what is needed to resume work on the current MRI:
+     *       the view, the slice and the annotation (atlas) being edited, under the
+     *       MRI's url in AtlasMaker.mri. Read back by BrainBox.configureBrainBox.
+     * @param {object} patch Fields to update, among view, slice, atlas
+     * @returns {void}
+     */
+  rememberMRI: function (patch) {
+    const me = AtlasMakerWidget;
+    const key = me.User && me.User.dirname;
+    if (!key) { return; }
+    try {
+      const all = JSON.parse(localStorage.getItem('AtlasMaker.mri') || '{}');
+      all[key] = Object.assign(all[key] || {}, patch);
+      localStorage.setItem('AtlasMaker.mri', JSON.stringify(all));
+    } catch (e) { /* storage unavailable or full */ }
+  },
+
+  /**
+     * @function restoreTextInput
+     * @desc Reapply the Chat/Script/closed choice kept in localStorage by toggleTextInput
+     * @returns {void}
+     */
+  restoreTextInput: function () {
+    const me = AtlasMakerWidget;
+    let mode = null;
+    try { mode = localStorage.getItem('AtlasMaker.textInputMode'); } catch (e) { /* storage unavailable */ }
+    if (!['Chat', 'Script', 'none'].includes(mode)) { return; }
+    const text = document.getElementById('text');
+    if (!text) { return; }
+    text.querySelectorAll('.nwl-tool-button').forEach((b) => {
+      me.setPressed(b, b.getAttribute('title') === mode);
+    });
+    const area = me._getTextArea();
     if (area) { area.show(mode); }
   },
 

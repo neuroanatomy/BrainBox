@@ -159,6 +159,20 @@ export const BrainBox = {
   },
 
   /**
+     * @function savedMRI
+     * @desc What AtlasMakerWidget.rememberMRI kept for an MRI in localStorage
+     * @param {string} url The MRI's url
+     * @returns {object} { view, slice, atlas }, empty if nothing was kept
+     */
+  savedMRI: function savedMRI(url) {
+    try {
+      return JSON.parse(localStorage.getItem('AtlasMaker.mri') || '{}')[url] || {};
+    } catch (e) {
+      return {};
+    }
+  },
+
+  /**
      * @function configureBrainBox
      * @param {object} param Configuration parameters
      * @returns {object} A promise
@@ -195,20 +209,10 @@ export const BrainBox = {
       param.dim = BrainBox.info.dim; // this allows to keep dim and pixdim through annotation changes
       param.pixdim = BrainBox.info.pixdim;
 
-      // re-instance stored configuration
-      let stored = localStorage.AtlasMaker;
-      if (stored) {
-        stored = JSON.parse(stored);
-        if (stored.version && stored.version === BrainBox.version) {
-          for (let i = 0; i < stored.history.length; i++) {
-            if (stored.history[i].url === param.url) {
-              AtlasMakerWidget.User.view = stored.history[i].view;
-              AtlasMakerWidget.User.slice = stored.history[i].slice;
-              break;
-            }
-          }
-        }
-      }
+      // re-instance the view and slice kept for this MRI (see AtlasMakerWidget.rememberMRI)
+      const saved = BrainBox.savedMRI(BrainBox.info.url);
+      if (saved.view) { AtlasMakerWidget.User.view = saved.view; }
+      AtlasMakerWidget.User.slice = Number.isInteger(saved.slice) ? saved.slice : null;
 
       // enact configuration in param, eventually overriding the stored one
       if (param.view) {
