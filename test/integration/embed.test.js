@@ -743,6 +743,79 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
       }
     }).timeout(U.longTimeout);
 
+    it('follows the voxels painted in the viewer, meshing only what changed', async function () {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 700, height: 700 });
+      let atlas = null;
+      await page.setRequestInterception(true);
+      page.on('request', (req) => {
+        if (!U.isLocalURL(req.url())) { req.abort(); } else if (atlas && req.url().includes('/Atlas.nii.gz')) {
+          req.respond({ status: 200, contentType: 'application/gzip', headers: { 'Access-Control-Allow-Origin': '*' }, body: atlas });
+        } else { req.continue(); }
+      });
+      const state = () => page.evaluate(() => {
+        const frame = document.querySelector('#render3d-frame');
+
+        return frame && frame.contentWindow.render3DSectionState ? frame.contentWindow.render3DSectionState() : null;
+      });
+      try {
+        await page.goto(embedURL('&view=cor'), { waitUntil: 'domcontentloaded' });
+        await waitForSlice(page);
+        const { dim, pixdim } = await page.evaluate(() => ({ dim: window.AtlasMakerWidget.User.dim, pixdim: window.AtlasMakerWidget.User.pixdim }));
+        const nii = Buffer.alloc(352 + dim[0] * dim[1] * dim[2]);
+        dim.forEach((d, n) => { nii.writeInt16LE(d, 42 + 2 * n); nii.writeFloatLE(pixdim[n], 80 + 4 * n); });
+        nii.writeInt16LE(2, 72);
+        nii.writeFloatLE(352, 108);
+        const at = (x, y, z) => 352 + x + dim[0] * (y + dim[1] * z);
+        for (let n = 0; n < 125; n += 1) { nii[at(100 + (n % 5), 100 + (Math.floor(n / 5) % 5), 100 + Math.floor(n / 25))] = 1; }
+        atlas = await new Promise((resolve, reject) => { zlib.gzip(nii, (err, out) => (err ? reject(err) : resolve(out))); });
+        assert.isTrue(await clickPlane(page, '3D'));
+        await page.waitForFunction(() => {
+          const frame = document.querySelector('#render3d-frame');
+          const s = frame && frame.contentWindow.render3DSectionState && frame.contentWindow.render3DSectionState();
+
+          return Boolean(s && s.chunks > 0);
+        }, { timeout: U.longTimeout });
+        const before = await state();
+        assert.strictEqual(before.chunks, 1);
+
+        // paint a block elsewhere, in the viewer: the surface gets a second piece, not meshed from scratch
+        const painted = await page.evaluate((dims) => {
+          const me = window.AtlasMakerWidget;
+          if (!me.atlas || !me.atlas.data) { return false; }
+          const voxels = [];
+          for (let n = 0; n < 27; n += 1) {
+            voxels.push([(10 + (n % 3)) + dims[0] * ((10 + (Math.floor(n / 3) % 3)) + dims[1] * (10 + Math.floor(n / 9))), 1]);
+          }
+          me.paintvol(voxels);
+
+          return true;
+        }, dim);
+        assert.isTrue(painted, 'the viewer has an annotation to paint on');
+        await page.waitForFunction(() => {
+          const frame = document.querySelector('#render3d-frame');
+
+          return frame.contentWindow.render3DSectionState().chunks === 2;
+        }, { timeout: U.mediumTimeout });
+        const after = await state();
+        assert.isAbove(after.triangles, before.triangles);
+
+        // and erasing it takes the piece away again
+        await page.evaluate((dims) => {
+          const me = window.AtlasMakerWidget;
+          const voxels = [];
+          for (let n = 0; n < 27; n += 1) {
+            voxels.push([(10 + (n % 3)) + dims[0] * ((10 + (Math.floor(n / 3) % 3)) + dims[1] * (10 + Math.floor(n / 9))), 0]);
+          }
+          me.paintvol(voxels);
+        }, dim);
+        await page.waitForFunction(() => document.querySelector('#render3d-frame').contentWindow.render3DSectionState().chunks === 1, { timeout: U.mediumTimeout });
+        assert.strictEqual((await state()).triangles, before.triangles);
+      } finally {
+        await page.close();
+      }
+    }).timeout(U.longTimeout);
+
     it('is one choice in the plane button set, so leaving is just picking a plane', async function () {
       const page = await browser.newPage();
       await page.setViewport({ width: 700, height: 700 });

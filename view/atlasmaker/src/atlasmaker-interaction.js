@@ -1040,6 +1040,7 @@ export const AtlasMakerInteraction = {
 
     const newWindow = window.open('', 'Render 3D', 'width=800,height=600');
     me.render3DPopup = newWindow;
+    me.render3DLive = true;
     // with nwl-components' fonts, as the mriRender3D page the embed frames (UI kit step 13c)
     newWindow.document.write(`
         <html lang="en">
@@ -1082,6 +1083,7 @@ export const AtlasMakerInteraction = {
     frame.setAttribute('allow', 'fullscreen');
     frame.src = me.hostname + '/mri/render3d?' + params.toString();
     box.appendChild(frame);
+    me.render3DLive = true;
     me.container.setAttribute('data-mode', '3d');
   },
 
@@ -1098,6 +1100,21 @@ export const AtlasMakerInteraction = {
   },
 
   /**
+   * @function getRender3DWindow
+   * @desc The window of the 3D rendering, in the viewer or in its popup.
+   * @returns {Window|null} It, or null if there is none open (and then nothing is kept for it)
+   */
+  getRender3DWindow: function () {
+    const me = AtlasMakerWidget;
+    const frame = document.getElementById('render3d-frame');
+    const popup = me.render3DPopup && !me.render3DPopup.closed ? me.render3DPopup : null;
+    const target = frame ? frame.contentWindow : popup;
+    me.render3DLive = Boolean(target);
+
+    return target;
+  },
+
+  /**
    * @function sendSectionToRender3D
    * @desc Tell the 3D rendering, in its popup or in the viewer, which section is
    *       displayed now. Does nothing when there is none.
@@ -1105,9 +1122,7 @@ export const AtlasMakerInteraction = {
    */
   sendSectionToRender3D: function () {
     const me = AtlasMakerWidget;
-    const frame = document.getElementById('render3d-frame');
-    const popup = me.render3DPopup && !me.render3DPopup.closed ? me.render3DPopup : null;
-    const target = frame ? frame.contentWindow : popup;
+    const target = me.getRender3DWindow();
     if(!target) { return; }
     try {
       if(typeof target.setRender3DSection === 'function') {
@@ -1130,6 +1145,7 @@ export const AtlasMakerInteraction = {
     if(!frame) { return; }
 
     frame.remove();
+    me.render3DLive = Boolean(me.render3DPopup && !me.render3DPopup.closed);
     me.container.removeAttribute('data-mode');
     me.resizeWindow();
     me.drawImages();
@@ -1196,6 +1212,7 @@ export const AtlasMakerInteraction = {
         // copy uploaded data to atlas data
         let i;
         for(i = 0; i<me.atlas.data.length; i++) { me.atlas.data[i] = mri.data[i]; }
+        me.markAllVoxels();
 
         // send uploaded data to server (compressed)
         me.sendAtlasDataMessage(mri.data);

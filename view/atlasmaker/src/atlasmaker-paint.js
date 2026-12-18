@@ -143,8 +143,80 @@ export const AtlasMakerPaint = {
       // val: voxel delta-value, such that -=val undoes
       const [ind, val] = voxels[i];
       me.atlas.data[ind]=val;
+      me.markVoxel(ind);
     }
     me.drawImages();
+  },
+
+  /**
+     * @function markVoxel
+     * @desc Note that a voxel of the annotation changed, for the 3D rendering to follow
+     *       (nothing is kept when there is none). Call it after each change of a voxel.
+     * @param {number} index The voxel index
+     * @returns {void}
+     */
+  markVoxel: function (index) {
+    const me=AtlasMakerWidget;
+    if(!me.render3DLive || me._allVoxelsChanged) { return; }
+    me._changedVoxels.add(index);
+    // a change this big is cheaper to send as a whole
+    if(me._changedVoxels.size > 500000) { me.markAllVoxels(); } else { me._scheduleVoxelsToRender3D(); }
+  },
+
+  /**
+     * @function markAllVoxels
+     * @desc Note that the whole annotation may have changed
+     * @returns {void}
+     */
+  markAllVoxels: function () {
+    const me=AtlasMakerWidget;
+    if(!me.render3DLive) { return; }
+    me._allVoxelsChanged = true;
+    me._changedVoxels.clear();
+    me._scheduleVoxelsToRender3D();
+  },
+
+  render3DLive: false, // whether a 3D rendering is open, which is told of the changes
+  _changedVoxels: new Set(),
+  _allVoxelsChanged: false,
+  _voxelsTimer: null,
+
+  /**
+     * @function _scheduleVoxelsToRender3D
+     * @desc A stroke changes many voxels: they are sent together, a few times a second
+     * @returns {void}
+     */
+  _scheduleVoxelsToRender3D: function () {
+    const me=AtlasMakerWidget;
+    if(me._voxelsTimer !== null) { return; }
+    me._voxelsTimer = setTimeout(() => {
+      me._voxelsTimer = null;
+      me.sendVoxelsToRender3D();
+    }, 50);
+  },
+
+  /**
+     * @function sendVoxelsToRender3D
+     * @desc Tell the 3D rendering, in its popup or in the viewer, which voxels changed
+     * @returns {void}
+     */
+  sendVoxelsToRender3D: function () {
+    const me=AtlasMakerWidget;
+    const target = me.getRender3DWindow();
+    const all = me._allVoxelsChanged;
+    const changed = [...me._changedVoxels];
+    me._allVoxelsChanged = false;
+    me._changedVoxels.clear();
+    if(!target || !me.atlas || (!all && changed.length === 0)) { return; }
+    try {
+      if(all && typeof target.setRender3DVolume === 'function') {
+        target.setRender3DVolume(me.atlas.data);
+      } else if(!all && typeof target.setRender3DVoxels === 'function') {
+        target.setRender3DVoxels(changed, changed.map((i) => me.atlas.data[i]));
+      }
+    } catch(err) {
+      console.log('render3D: voxels not sent', err.message);
+    }
   },
 
   /**
@@ -185,6 +257,7 @@ export const AtlasMakerPaint = {
       }
       for(x=left; x<=right; x++) {
         atlas.data[me.slice2index(x, y, z, myView)]=val;
+        me.markVoxel(me.slice2index(x, y, z, myView));
         if(y-1>=0 && atlas.data[me.slice2index(x, y-1, z, myView)] === bval) { Q.push({x:x, y:y-1}); }
         if(y + 1<me.brainH && atlas.data[me.slice2index(x, y + 1, z, myView)] === bval) { Q.push({x:x, y:y + 1}); }
       }
@@ -234,6 +307,7 @@ export const AtlasMakerPaint = {
       for(k=0; k<Math.min(usr.penSize, me.brainH-y1); k++) {
         i=me.slice2index(x1+j, y1+k, z, usr.view);
         atlas.data[i]=val;
+        me.markVoxel(i);
       }
     }
 
@@ -251,6 +325,7 @@ export const AtlasMakerPaint = {
         for(k=0; k<Math.min(usr.penSize, me.brainH-y1); k++) {
           i=me.slice2index(x1+j, y1+k, z, usr.view);
           atlas.data[i]=val;
+          me.markVoxel(i);
         }
       }
     }

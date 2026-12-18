@@ -2,6 +2,7 @@
 import 'nwl-components/tokens.css';
 import './style.css';
 import * as THREE from 'three';
+import { CHUNK_SIZE } from './chunkmesher.js';
 import { HTMLMesh } from 'three/examples/jsm/interactive/HTMLMesh.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
@@ -17,7 +18,9 @@ const { sectionContour } = contourModule;
 
 let camera, renderer, scene, trackball;
 let contourMaterial; // its material, which has to know the size of the window
-let brainMesh, htmlMesh;
+let htmlMesh;
+let world; // the group of everything in volume coordinates, put where the mesh is centered
+const chunkMeshes = new Map(); // 'i,j,k' of a chunk of the surface -> its mesh
 const level = 1;
 let dot = 0; // dot for "wait" animation
 
@@ -61,10 +64,35 @@ const SECTION_COLOR = 0x999999;
 let volume = null; // { dim, pixdim } of the volume being meshed
 let section = null; // { view, axis, voxel }, from the viewer
 let sectionVisible = true;
-let sectionOrigin, sectionSlab; // the slab, and the group that puts it where the mesh is after centering
+let sectionSlab;
 let contourLine; // where the slab meets the surface
-let mesh = null; // { positions, indices, center }: the centered mesh, and where it was
 let contourSegments = 0;
+
+/**
+ * The contour the plane makes with the surface: that of each chunk it crosses
+ * @param {number} axis The axis the plane is perpendicular to
+ * @param {number} where Where the plane is along it, in volume coordinates
+ * @returns {Float32Array} The segments, pairs of xyz points
+ */
+const contourOfChunks = (axis, where) => {
+  const parts = [];
+  let total = 0;
+  chunkMeshes.forEach((chunk, key) => {
+    // the vertices of a chunk are in the voxels from one before its first cell to its last
+    const first = Number(key.split(',')[axis]) * CHUNK_SIZE;
+    const pd = volume.pixdim[axis];
+    if (where < (first - 1) * pd - 1e-3 || where > (first + CHUNK_SIZE) * pd + 1e-3) { return; }
+    const { position } = chunk.geometry.attributes;
+    const part = sectionContour(position.array, chunk.geometry.index.array, axis, where);
+    parts.push(part);
+    total += part.length;
+  });
+  const segments = new Float32Array(total);
+  let at = 0;
+  parts.forEach((part) => { segments.set(part, at); at += part.length; });
+
+  return segments;
+};
 
 // eslint-disable-next-line max-statements
 const updateSection = () => {
@@ -80,16 +108,14 @@ const updateSection = () => {
   sectionSlab.scale.set(...size);
   sectionSlab.visible = true;
 
-  // the contour is in the coordinates of the centered mesh
-  const segments = sectionContour(mesh.positions, mesh.indices, section.axis, center[section.axis] - mesh.center.getComponent(section.axis));
+  const segments = contourOfChunks(section.axis, center[section.axis]);
   contourSegments = segments.length / 6;
   contourLine.visible = contourSegments > 0;
   if (contourSegments > 0) { contourLine.geometry.setPositions(segments); }
 };
 
 // eslint-disable-next-line max-statements
-const createSection = (meshCenter, positions, indices) => {
-  mesh = { positions, indices, center: meshCenter };
+const createSection = () => {
   const box = new THREE.BoxGeometry(1, 1, 1);
   sectionSlab = new THREE.Mesh(box, new THREE.MeshBasicMaterial({
     color: SECTION_COLOR, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide
@@ -99,11 +125,7 @@ const createSection = (meshCenter, positions, indices) => {
     new THREE.LineBasicMaterial({ color: SECTION_COLOR, transparent: true, opacity: 0.5, depthWrite: false })
   ));
   sectionSlab.visible = false;
-  // the slab is placed in volume coordinates, the mesh was centered: do the same
-  sectionOrigin = new THREE.Group();
-  sectionOrigin.position.copy(meshCenter).negate();
-  sectionOrigin.add(sectionSlab);
-  scene.add(sectionOrigin);
+  world.add(sectionSlab);
 
   // bright and thick: where the displayed section meets the mask
   contourMaterial = new LineMaterial({ color: 0xffd400, linewidth: 3 });
@@ -111,7 +133,7 @@ const createSection = (meshCenter, positions, indices) => {
   contourLine = new LineSegments2(new LineSegmentsGeometry(), contourMaterial);
   contourLine.frustumCulled = false;
   contourLine.visible = false;
-  scene.add(contourLine);
+  world.add(contourLine);
   updateSection();
 };
 
@@ -125,6 +147,8 @@ window.setRender3DSection = (plane) => {
 window.render3DSectionState = () => ({
   section,
   visible: Boolean(sectionSlab && sectionSlab.visible),
+  chunks: chunkMeshes.size,
+  triangles: [...chunkMeshes.values()].reduce((n, chunk) => n + chunk.geometry.index.count / 3, 0),
   contourSegments: contourLine && contourLine.visible ? contourSegments : 0,
   position: sectionSlab ? sectionSlab.position.toArray() : null,
   scale: sectionSlab ? sectionSlab.scale.toArray() : null,
@@ -176,13 +200,13 @@ const createShadingPanel = () => {
   panel.appendChild(btnSection);
 
   const setShading = (mode) => {
-    if (!brainMesh) {
+    if (!world) {
 
       return;
     }
     activeShading = mode;
-    brainMesh.material = materials[mode];
-    brainMesh.material.needsUpdate = true;
+    materials[mode].needsUpdate = true;
+    chunkMeshes.forEach((chunk) => { chunk.material = materials[mode]; });
 
     if (mode === 'normal') {
       btnNormal.style.cssText = btnStyle + activeStyle;
@@ -213,7 +237,7 @@ const createShadingPanel = () => {
 };
 
 // eslint-disable-next-line max-statements
-const createMesh = (positions, indices) => {
+const createScene = (meshCenter) => {
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setClearColor(0x000000);
@@ -241,17 +265,10 @@ const createMesh = (positions, indices) => {
 
   window.addEventListener('resize', onWindowResize, false);
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  geometry.computeBoundingBox();
-  const meshCenter = geometry.boundingBox.getCenter(new THREE.Vector3());
-  geometry.center();
-
-  geometry.computeVertexNormals();
-  brainMesh = new THREE.Mesh(geometry, materials[activeShading]);
-  scene.add(brainMesh);
-  createSection(meshCenter, positions, indices);
+  world = new THREE.Group();
+  world.position.copy(meshCenter).negate();
+  scene.add(world);
+  createSection();
 
   // HTMLMesh shading panel — attached to camera so it stays fixed on screen
   const panelDom = createShadingPanel();
@@ -324,6 +341,61 @@ const createMesh = (positions, indices) => {
   renderer.domElement.addEventListener('click', onClick, true);
 
   console.log('mesh done.');
+};
+
+/**
+ * Show the chunks of the surface that came from the worker.
+ * @param {object[]} chunks {key, positions, indices, normals}; no indices: the chunk has no surface any more
+ * @param {boolean} all Whether they are all the chunks there are: the others go
+ * @returns {void}
+ */
+const applyChunks = (chunks, all) => {
+  const present = new Set();
+  chunks.forEach(({ key, positions, indices, normals }) => {
+    const old = chunkMeshes.get(key);
+    if (indices.length === 0) { return; }
+    present.add(key);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    if (old) {
+      old.geometry.dispose();
+      old.geometry = geometry;
+    } else {
+      const chunk = new THREE.Mesh(geometry, materials[activeShading]);
+      world.add(chunk);
+      chunkMeshes.set(key, chunk);
+    }
+  });
+  const listed = new Set(chunks.map((chunk) => chunk.key));
+  [...chunkMeshes.keys()].forEach((key) => {
+    // gone: listed without a surface, or, when all are listed, not listed
+    if (!present.has(key) && (listed.has(key) || all)) {
+      const chunk = chunkMeshes.get(key);
+      chunk.geometry.dispose();
+      world.remove(chunk);
+      chunkMeshes.delete(key);
+    }
+  });
+  updateSection();
+};
+
+/**
+ * Where to center the view the first time: on the surface, or on the volume if there is none
+ * @param {object[]} chunks The chunks of the surface
+ * @returns {THREE.Vector3} The center, in volume coordinates
+ */
+const firstCenter = (chunks) => {
+  const box = new THREE.Box3();
+  chunks.forEach(({ positions }) => {
+    for (let i = 0; i < positions.length; i += 3) { box.expandByPoint(new THREE.Vector3(positions[i], positions[i + 1], positions[i + 2])); }
+  });
+  if (box.isEmpty()) {
+    return new THREE.Vector3(...volume.dim.map((d, a) => (d - 1) / 2 * volume.pixdim[a]));
+  }
+
+  return box.getCenter(new THREE.Vector3());
 };
 
 const render = () => {
@@ -400,13 +472,13 @@ const meshVolume = (niigz) => {
   volume = { dim: brain.dim.slice(), pixdim: brain.pixdim.slice() };
 
   // the volume is handed over to the worker, not copied
-  snw.postMessage([
-    brain.dim,
-    brain.datatype,
-    brain.pixdim,
-    brain.level,
-    brain.data
-  ], [brain.data.buffer]);
+  snw.postMessage({
+    cmd: 'init',
+    dim: brain.dim,
+    pixdim: brain.pixdim,
+    level: brain.level,
+    data: brain.data
+  }, [brain.data.buffer]);
 };
 
 /**
@@ -476,10 +548,25 @@ const init = () => {
 };
 
 snw.addEventListener('message', (event) => {
-  const [positions, indices] = event.data;
-  createMesh(positions, indices);
-  document.getElementById('splash').remove();
-  animate();
+  const { chunks, all } = event.data;
+  if (!scene) {
+    createScene(firstCenter(chunks));
+    document.getElementById('splash').remove();
+    animate();
+  }
+  applyChunks(chunks, all);
 });
+
+// The viewer tells which voxels of the annotation it changed, while the user draws:
+// only the chunks of the surface they touch are meshed again.
+window.setRender3DVoxels = (indices, values) => {
+  snw.postMessage({ cmd: 'edit', indices: Int32Array.from(indices), values: Int32Array.from(values) });
+};
+
+// ...or the whole annotation, when it was replaced
+window.setRender3DVolume = (data) => {
+  const copy = data.slice();
+  snw.postMessage({ cmd: 'volume', data: copy }, [copy.buffer]);
+};
 
 init();

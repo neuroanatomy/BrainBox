@@ -299,6 +299,7 @@ export const AtlasMakerWS = {
         atlas.dim = me.brainDim;
 
         me.atlas = atlas;
+        me.markAllVoxels();
 
         me.configureBrainImage();
         me.configureAtlasImage();

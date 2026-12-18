@@ -1,4 +1,4 @@
-/* eslint-disable max-depth, complexity, max-statements, max-lines-per-function, no-continue, no-plusplus, no-nested-ternary, sort-vars, prefer-destructuring */
+/* eslint-disable max-lines, max-depth, complexity, max-statements, max-lines-per-function, no-continue, no-plusplus, no-nested-ternary, sort-vars, prefer-destructuring */
 
 // Surface Nets meshing of a segmentation, for the render3D tool.
 //
@@ -87,6 +87,206 @@ const grow = (array, Type, used, needed) => {
   return bigger;
 };
 
+// vertex number of the cells of two consecutive slices of the region being meshed, reused between calls
+let sharedBuffer = new Int32Array(0);
+
+/**
+ * Mesh the part of a volume's surface in a region of cells.
+ *
+ * A cell is indexed by its lowest corner. Its vertex is made from its 8 voxels;
+ * the faces of the surface are quads, each made by the "emitter" cell at one of
+ * its 3 low edges, with its neighbours at lower coordinates. So the region has
+ * three nested ranges, all inclusive: the cells `scan`ned for a vertex, the
+ * `emit`ters whose faces are made, and the ones whose faces are `draw`n. With
+ * `extras`, the faces that are made but not drawn (a halo around the drawn ones)
+ * still count for the normals, so that the normals of the vertices at the edge of
+ * a region are those of the whole surface.
+ * @param {TypedArray} data The volume, x fastest
+ * @param {number[]} dims Its dimensions
+ * @param {number[]} pixdims Voxel size along each axis
+ * @param {number} level The surface level
+ * @param {object} region {scan, emit, draw}, each {lo: number[3], hi: number[3]}
+ * @param {boolean} extras Also give the normals and the cell of each vertex, and drop the vertices no drawn face uses
+ * @returns {{positions: Float32Array, indices: Uint32Array, normals: (Float32Array|undefined), cells: (Int32Array|undefined)}} xyz triplets and triangles as index triplets
+ */
+const meshRegion = (data, dims, pixdims, level, region, extras) => {
+  const d0 = dims[0],
+    d1 = dims[1];
+  const { scan, emit, draw } = region;
+  const nx = scan.hi[0] - scan.lo[0] + 1;
+  const ny = scan.hi[1] - scan.lo[1] + 1;
+  const slice = nx * ny;
+  if (sharedBuffer.length < 2 * slice) { sharedBuffer = new Int32Array(2 * slice); }
+  const buffer = sharedBuffer;
+  const grid = new Float32Array(8);
+  const x = new Int32Array(3);
+  const R = new Int32Array([1, nx, 0]);
+  const offsets = new Int32Array([0, 1, d0, d0 + 1, d0 * d1, d0 * d1 + 1, d0 * d1 + d0, d0 * d1 + d0 + 1]);
+
+  let positions = new Float32Array(3 * 1024);
+  let normals = extras ? new Float32Array(3 * 1024) : null;
+  let cells = extras ? new Int32Array(1024) : null;
+  let indices = new Uint32Array(3 * 2048);
+  let nv = 0; // vertices
+  let ni = 0; // indices
+
+  // area-weighted normal of a triangle, added to its 3 vertices (as three.js does)
+  const addNormal = (a, b, c) => {
+    const ux = positions[3 * c] - positions[3 * b];
+    const uy = positions[3 * c + 1] - positions[3 * b + 1];
+    const uz = positions[3 * c + 2] - positions[3 * b + 2];
+    const wx = positions[3 * a] - positions[3 * b];
+    const wy = positions[3 * a + 1] - positions[3 * b + 1];
+    const wz = positions[3 * a + 2] - positions[3 * b + 2];
+    const nx0 = uy * wz - uz * wy;
+    const ny0 = uz * wx - ux * wz;
+    const nz0 = ux * wy - uy * wx;
+    for (const v of [a, b, c]) {
+      normals[3 * v] += nx0;
+      normals[3 * v + 1] += ny0;
+      normals[3 * v + 2] += nz0;
+    }
+  };
+  const within = (r) => x[0] >= r.lo[0] && x[0] <= r.hi[0] && x[1] >= r.lo[1] && x[1] <= r.hi[1] && x[2] >= r.lo[2] && x[2] <= r.hi[2];
+  const triangle = (a, b, c, drawn) => {
+    if (drawn) {
+      indices[ni] = a; indices[ni + 1] = b; indices[ni + 2] = c;
+      ni += 3;
+    }
+    if (extras) { addNormal(a, b, c); }
+  };
+
+  for (x[2] = scan.lo[2]; x[2] <= scan.hi[2]; ++x[2]) {
+    R[2] = (x[2] & 1) ? slice : -slice;
+    for (x[1] = scan.lo[1]; x[1] <= scan.hi[1]; ++x[1]) {
+      const rowBase = x[2] * d0 * d1 + x[1] * d0;
+      const mRow = (x[2] & 1) * slice + (x[1] - scan.lo[1]) * nx - scan.lo[0];
+      for (x[0] = scan.lo[0]; x[0] <= scan.hi[0]; ++x[0]) {
+        const n = rowBase + x[0];
+        const m = mRow + x[0];
+        let mask = 0;
+        for (let g = 0; g < 8; ++g) {
+          const p = data[n + offsets[g]] - level;
+          grid[g] = p;
+          if (p < 0) { mask |= 1 << g; }
+        }
+        if (mask === 0 || mask === 0xff) {
+          continue;
+        }
+        const edgeMask = edgeTable[mask];
+        let vx = 0.0,
+          vy = 0.0,
+          vz = 0.0;
+        let eCount = 0;
+        for (let i = 0; i < 12; ++i) {
+          if (!(edgeMask & (1 << i))) {
+            continue;
+          }
+          eCount += 1;
+          const e0 = cubeEdges[i << 1];
+          const e1 = cubeEdges[(i << 1) + 1];
+          const g0 = grid[e0];
+          const g1 = grid[e1];
+          let t = g0 - g1;
+          if (Math.abs(t) > 1e-6) {
+            t = g0 / t;
+          } else {
+            continue;
+          }
+          const a0 = e0 & 1,
+            b0 = e1 & 1;
+          vx += a0 !== b0 ? (a0 ? 1.0 - t : t) : (a0 ? 1.0 : 0);
+          const a1 = e0 & 2,
+            b1 = e1 & 2;
+          vy += a1 !== b1 ? (a1 ? 1.0 - t : t) : (a1 ? 1.0 : 0);
+          const a2 = e0 & 4,
+            b2 = e1 & 4;
+          vz += a2 !== b2 ? (a2 ? 1.0 - t : t) : (a2 ? 1.0 : 0);
+        }
+        const s = 1.0 / eCount;
+        if (3 * (nv + 1) > positions.length) {
+          positions = grow(positions, Float32Array, 3 * nv, 3);
+          if (extras) {
+            normals = grow(normals, Float32Array, 3 * nv, 3);
+            cells = grow(cells, Int32Array, nv, 1);
+          }
+        }
+        positions[3 * nv] = (x[0] + s * vx) * pixdims[0];
+        positions[3 * nv + 1] = (x[1] + s * vy) * pixdims[1];
+        positions[3 * nv + 2] = (x[2] + s * vz) * pixdims[2];
+        if (extras) {
+          normals[3 * nv] = 0;
+          normals[3 * nv + 1] = 0;
+          normals[3 * nv + 2] = 0;
+          cells[nv] = n;
+        }
+        buffer[m] = nv;
+        ++nv;
+        if (!within(emit)) {
+          continue;
+        }
+        const drawn = within(draw);
+        for (let i = 0; i < 3; ++i) {
+          if (!(edgeMask & (1 << i))) {
+            continue;
+          }
+          const iu = (i + 1) % 3;
+          const iv = (i + 2) % 3;
+          if (x[iu] === 0 || x[iv] === 0) {
+            continue;
+          }
+          const du = R[iu];
+          const dv = R[iv];
+          if (ni + 6 > indices.length) {
+            indices = grow(indices, Uint32Array, ni, 6);
+          }
+          const v0 = buffer[m],
+            v1 = buffer[m - du - dv];
+          if (mask & 1) {
+            triangle(v0, v1, buffer[m - du], drawn);
+            triangle(v0, buffer[m - dv], v1, drawn);
+          } else {
+            triangle(v0, v1, buffer[m - dv], drawn);
+            triangle(v0, buffer[m - du], v1, drawn);
+          }
+        }
+      }
+    }
+  }
+
+  if (!extras) {
+    // trimmed copies: their buffers are exactly what gets transferred
+    return { positions: positions.slice(0, 3 * nv), indices: indices.slice(0, ni) };
+  }
+
+  // keep the vertices the drawn faces use
+  const remap = new Int32Array(nv).fill(-1);
+  let kept = 0;
+  for (let i = 0; i < ni; ++i) {
+    if (remap[indices[i]] < 0) { remap[indices[i]] = kept++; }
+  }
+  const outPositions = new Float32Array(3 * kept);
+  const outNormals = new Float32Array(3 * kept);
+  const outCells = new Int32Array(kept);
+  for (let v = 0; v < nv; ++v) {
+    const k = remap[v];
+    if (k < 0) { continue; }
+    outPositions.set(positions.subarray(3 * v, 3 * v + 3), 3 * k);
+    const nxv = normals[3 * v],
+      nyv = normals[3 * v + 1],
+      nzv = normals[3 * v + 2];
+    const length = Math.sqrt(nxv * nxv + nyv * nyv + nzv * nzv) || 1;
+    outNormals[3 * k] = nxv / length;
+    outNormals[3 * k + 1] = nyv / length;
+    outNormals[3 * k + 2] = nzv / length;
+    outCells[k] = cells[v];
+  }
+  const outIndices = new Uint32Array(ni);
+  for (let i = 0; i < ni; ++i) { outIndices[i] = remap[indices[i]]; }
+
+  return { positions: outPositions, indices: outIndices, normals: outNormals, cells: outCells };
+};
+
 /**
  * Mesh the surface at `level` of a volume.
  * @param {TypedArray} data The volume, x fastest
@@ -96,125 +296,42 @@ const grow = (array, Type, used, needed) => {
  * @returns {{positions: Float32Array, indices: Uint32Array}} xyz triplets, and triangles as index triplets
  */
 const surfaceNets = (data, dims, pixdims, level) => {
-  const d0 = dims[0],
-    d1 = dims[1],
-    d2 = dims[2];
-  const stride1 = d0 + 1;
-  const slice = (d0 + 1) * (d1 + 1);
-  const R = new Int32Array([1, stride1, slice]);
-  const buffer = new Int32Array(slice * 2); // vertex number of the cells of two consecutive slices
-  const grid = new Float32Array(8);
-  const x = new Int32Array(3);
-  const offsets = new Int32Array([0, 1, d0, d0 + 1, d0 * d1, d0 * d1 + 1, d0 * d1 + d0, d0 * d1 + d0 + 1]);
-
-  let positions = new Float32Array(3 * 4096);
-  let indices = new Uint32Array(3 * 8192);
-  let nv = 0; // vertices
-  let ni = 0; // indices
-
-  const bounds = d0 > 1 && d1 > 1 && d2 > 1 ? boundsAtOrAbove(data, dims, level) : null;
-  if (bounds) {
-    // cells are indexed by their lowest corner: the ones holding a voxel of the box are those from min-1 to max
-    const lo0 = Math.max(bounds[0] - 1, 0),
-      hi0 = Math.min(bounds[1], d0 - 2);
-    const lo1 = Math.max(bounds[2] - 1, 0),
-      hi1 = Math.min(bounds[3], d1 - 2);
-    const lo2 = Math.max(bounds[4] - 1, 0),
-      hi2 = Math.min(bounds[5], d2 - 2);
-
-    for (x[2] = lo2; x[2] <= hi2; ++x[2]) {
-      const bufNo = (x[2] & 1) ^ 1;
-      R[2] = (x[2] & 1) ? -slice : slice;
-      for (x[1] = lo1; x[1] <= hi1; ++x[1]) {
-        const rowBase = x[2] * d0 * d1 + x[1] * d0;
-        const mRow = 1 + stride1 * (1 + x[1]) + bufNo * slice;
-        for (x[0] = lo0; x[0] <= hi0; ++x[0]) {
-          const n = rowBase + x[0];
-          const m = mRow + x[0];
-          let mask = 0;
-          for (let g = 0; g < 8; ++g) {
-            const p = data[n + offsets[g]] - level;
-            grid[g] = p;
-            if (p < 0) { mask |= 1 << g; }
-          }
-          if (mask === 0 || mask === 0xff) {
-            continue;
-          }
-          const edgeMask = edgeTable[mask];
-          let vx = 0.0,
-            vy = 0.0,
-            vz = 0.0;
-          let eCount = 0;
-          for (let i = 0; i < 12; ++i) {
-            if (!(edgeMask & (1 << i))) {
-              continue;
-            }
-            eCount += 1;
-            const e0 = cubeEdges[i << 1];
-            const e1 = cubeEdges[(i << 1) + 1];
-            const g0 = grid[e0];
-            const g1 = grid[e1];
-            let t = g0 - g1;
-            if (Math.abs(t) > 1e-6) {
-              t = g0 / t;
-            } else {
-              continue;
-            }
-            const a0 = e0 & 1,
-              b0 = e1 & 1;
-            vx += a0 !== b0 ? (a0 ? 1.0 - t : t) : (a0 ? 1.0 : 0);
-            const a1 = e0 & 2,
-              b1 = e1 & 2;
-            vy += a1 !== b1 ? (a1 ? 1.0 - t : t) : (a1 ? 1.0 : 0);
-            const a2 = e0 & 4,
-              b2 = e1 & 4;
-            vz += a2 !== b2 ? (a2 ? 1.0 - t : t) : (a2 ? 1.0 : 0);
-          }
-          const s = 1.0 / eCount;
-          if (3 * (nv + 1) > positions.length) {
-            positions = grow(positions, Float32Array, 3 * nv, 3);
-          }
-          positions[3 * nv] = (x[0] + s * vx) * pixdims[0];
-          positions[3 * nv + 1] = (x[1] + s * vy) * pixdims[1];
-          positions[3 * nv + 2] = (x[2] + s * vz) * pixdims[2];
-          buffer[m] = nv;
-          ++nv;
-          for (let i = 0; i < 3; ++i) {
-            if (!(edgeMask & (1 << i))) {
-              continue;
-            }
-            const iu = (i + 1) % 3;
-            const iv = (i + 2) % 3;
-            if (x[iu] === 0 || x[iv] === 0) {
-              continue;
-            }
-            const du = R[iu];
-            const dv = R[iv];
-            if (ni + 6 > indices.length) {
-              indices = grow(indices, Uint32Array, ni, 6);
-            }
-            const v0 = buffer[m],
-              v1 = buffer[m - du - dv];
-            if (mask & 1) {
-              const v2 = buffer[m - du],
-                v3 = buffer[m - dv];
-              indices[ni] = v0; indices[ni + 1] = v1; indices[ni + 2] = v2;
-              indices[ni + 3] = v0; indices[ni + 4] = v3; indices[ni + 5] = v1;
-            } else {
-              const v2 = buffer[m - dv],
-                v3 = buffer[m - du];
-              indices[ni] = v0; indices[ni + 1] = v1; indices[ni + 2] = v2;
-              indices[ni + 3] = v0; indices[ni + 4] = v3; indices[ni + 5] = v1;
-            }
-            ni += 6;
-          }
-        }
-      }
-    }
+  const bounds = dims[0] > 1 && dims[1] > 1 && dims[2] > 1 ? boundsAtOrAbove(data, dims, level) : null;
+  if (!bounds) {
+    return { positions: new Float32Array(0), indices: new Uint32Array(0) };
   }
+  // cells are indexed by their lowest corner: the ones holding a voxel of the box are those from min-1 to max
+  const lo = [0, 1, 2].map((a) => Math.max(bounds[2 * a] - 1, 0));
+  const hi = [0, 1, 2].map((a) => Math.min(bounds[2 * a + 1], dims[a] - 2));
+  const range = { lo, hi };
 
-  // trimmed copies: their buffers are exactly what gets transferred
-  return { positions: positions.slice(0, 3 * nv), indices: indices.slice(0, ni) };
+  return meshRegion(data, dims, pixdims, level, { scan: range, emit: range, draw: range }, false);
+};
+
+/**
+ * Mesh one chunk of a volume: the faces made by the cells of a block of
+ * `size`^3 cells, with the vertices they use (a vertex at the border of two
+ * chunks is in both, identical), and the normals of the whole surface.
+ * @param {TypedArray} data The volume, x fastest
+ * @param {number[]} dims Its dimensions
+ * @param {number[]} pixdims Voxel size along each axis
+ * @param {number} level The surface level
+ * @param {number[]} chunk Chunk coordinates
+ * @param {number} size Chunk size, in cells
+ * @returns {{positions: Float32Array, indices: Uint32Array, normals: Float32Array, cells: Int32Array}} like surfaceNets, with the normals and the cell (index of its lowest voxel) of each vertex
+ */
+const surfaceNetsChunk = (data, dims, pixdims, level, chunk, size) => {
+  const last = dims.map((d) => d - 2); // last cell
+  const drawLo = chunk.map((c) => c * size);
+  const drawHi = drawLo.map((lo, a) => Math.min(lo + size - 1, last[a]));
+  if (dims.some((d) => d < 2) || drawLo.some((lo, a) => lo > last[a])) {
+    return { positions: new Float32Array(0), indices: new Uint32Array(0), normals: new Float32Array(0), cells: new Int32Array(0) };
+  }
+  const emit = { lo: drawLo.map((v) => Math.max(v - 1, 0)), hi: drawHi.map((v, a) => Math.min(v + 1, last[a])) };
+  const scan = { lo: emit.lo.map((v) => Math.max(v - 1, 0)), hi: emit.hi };
+
+  return meshRegion(data, dims, pixdims, level, { scan, emit, draw: { lo: drawLo, hi: drawHi } }, true);
 };
 
 module.exports = surfaceNets;
+module.exports.surfaceNetsChunk = surfaceNetsChunk;
