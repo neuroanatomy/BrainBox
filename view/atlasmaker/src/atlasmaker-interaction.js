@@ -464,6 +464,10 @@ export const AtlasMakerInteraction = {
     });
     const area = me._getTextArea();
     if (area) { area.show(mode); }
+    // show() focuses the chat input; keyDown only handles keys (arrows change the
+    // slice) while the focus is on the body, so give the focus back
+    const active = document.activeElement;
+    if (active && active !== document.body && typeof active.blur === 'function') { active.blur(); }
   },
 
   /**
