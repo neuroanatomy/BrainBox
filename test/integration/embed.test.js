@@ -797,6 +797,40 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         assert.strictEqual(after.labels[1], hex([10, 20, 30]));
         assert.strictEqual(after.labels[2], hex([200, 100, 50]));
         assert.strictEqual(after.labels[200], hex([255, 0, 0]));
+
+        // the list of the parts: closed until its button is clicked, one row per label, with its name
+        const inFrame = (fn, ...args) => page.evaluate((src, rest) => {
+          const doc = document.querySelector('#render3d-frame').contentDocument;
+
+          // eslint-disable-next-line no-new-func
+          return new Function('doc', 'args', `return (${src})(doc, ...args)`)(doc, rest);
+        }, fn.toString(), args);
+        assert.strictEqual(await inFrame((doc) => doc.querySelector('#parts-list').hidden), true);
+        await inFrame((doc) => doc.querySelector('#parts-toggle').click());
+        assert.strictEqual(await inFrame((doc) => doc.querySelector('#parts-list').hidden), false);
+        assert.deepStrictEqual(await inFrame((doc) => [...doc.querySelectorAll('.part')].map((row) => row.dataset.label + ':' + row.querySelector('.part-name').textContent)),
+          ['1:one', '2:two', '200:Label 200']);
+        const visible = async () => (await frameState()).visibleLabels;
+        assert.deepStrictEqual(await visible(), [1, 2, 200]);
+
+        // hide one part
+        await inFrame((doc) => doc.querySelector('.part input[data-label="2"]').click());
+        assert.deepStrictEqual(await visible(), [1, 200]);
+        assert.deepStrictEqual((await frameState()).hidden, [2]);
+        // show only one
+        await inFrame((doc) => doc.querySelector('.part button[data-label="200"]').click());
+        assert.deepStrictEqual(await visible(), [200]);
+        assert.deepStrictEqual(await inFrame((doc) => [...doc.querySelectorAll('.part input')].map((box) => box.checked)), [false, false, true]);
+        // show them all
+        await inFrame((doc) => doc.querySelector('#parts-all').click());
+        assert.deepStrictEqual(await visible(), [1, 2, 200]);
+        // a part hidden stays hidden when its mesh changes: paint in the viewer
+        await inFrame((doc) => doc.querySelector('.part input[data-label="1"]').click());
+        await page.evaluate((dims) => {
+          window.AtlasMakerWidget.paintvol([[(100 + 1) + dims[0] * (100 + 1) + dims[0] * dims[1] * (100 + 1), 0]]);
+        }, dim);
+        await page.waitForFunction(() => document.querySelector('#render3d-frame').contentWindow.render3DSectionState().hidden.length === 1, { timeout: U.mediumTimeout });
+        assert.deepStrictEqual(await visible(), [2, 200]);
       } finally {
         await page.close();
       }

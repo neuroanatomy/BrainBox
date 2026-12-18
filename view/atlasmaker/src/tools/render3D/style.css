@@ -22,3 +22,82 @@ body {
     border-radius:8px;
     background-color:var(--nwl-white);
 }
+
+/* the list of the parts (labels) of the mesh */
+#parts {
+    position:fixed;
+    top:var(--nwl-space-3);
+    right:var(--nwl-space-3);
+    max-height:calc(100% - 2 * var(--nwl-space-3));
+    display:flex;
+    flex-direction:column;
+    align-items:flex-end;
+    font-size:var(--nwl-text-base);
+    text-align:left;
+}
+#parts button {
+    font:inherit;
+    color:var(--nwl-text);
+    background:var(--nwl-bg-elevated);
+    border:1px solid var(--nwl-border);
+    border-radius:var(--nwl-radius-md);
+    padding:var(--nwl-space-1) var(--nwl-space-3);
+    cursor:pointer;
+}
+#parts button:hover {
+    opacity:0.8;
+}
+#parts-list {
+    margin-top:var(--nwl-space-2);
+    min-width:16em;
+    overflow-y:auto;
+    padding:var(--nwl-space-2);
+    background:var(--nwl-bg-overlay);
+    border:1px solid var(--nwl-border);
+    border-radius:var(--nwl-radius-md);
+}
+#parts-list[hidden] {
+    display:none;
+}
+#parts-list .parts-actions {
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    margin-bottom:var(--nwl-space-2);
+    color:var(--nwl-text-2);
+}
+.part {
+    display:flex;
+    align-items:center;
+    gap:var(--nwl-space-2);
+    padding:var(--nwl-space-1) 0;
+}
+.part label {
+    flex:1 1 auto;
+    min-width:0;
+    display:flex;
+    align-items:center;
+    gap:var(--nwl-space-2);
+    cursor:pointer;
+}
+.part-swatch {
+    flex:0 0 auto;
+    width:0.9em;
+    height:0.9em;
+    border-radius:var(--nwl-radius-sm);
+    border:1px solid var(--nwl-border-strong);
+}
+.part-name {
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}
+.part.is-hidden .part-name {
+    color:var(--nwl-text-3);
+    text-decoration:line-through;
+}
+.part button {
+    flex:0 0 auto;
+    padding:0 var(--nwl-space-2);
+    font-size:var(--nwl-text-sm);
+}

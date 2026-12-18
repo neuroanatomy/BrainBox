@@ -9,6 +9,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js';
 import contourModule from '../../../../shared/sectionContour.js';
+import { createPartsPanel } from './partsPanel.js';
 import html from './index.html';
 import pako from 'pako';
 import sectionModule from '../../../../shared/sectionPlane.js';
@@ -77,13 +78,31 @@ const materialFor = (label) => {
   return labelMaterials.get(label);
 };
 
-const setLabelColors = (colors) => {
+let labelNames = {}; // value -> name
+let partsPanel = null; // the list of the parts, once there is a scene
+
+const setLabelColors = (colors, names) => {
   labelColors = colors || {};
+  labelNames = names || {};
   labelMaterials.forEach((material, label) => { material.color.copy(colorOf(label)); });
 };
 
-// The viewer tells the colours of the labels, now and when its labelset changes
-window.setRender3DLabels = (colors) => { setLabelColors(JSON.parse(JSON.stringify(colors || {}))); };
+// The list of the parts: the labels that have a mesh
+const refreshParts = () => {
+  if (!partsPanel) { return; }
+  const labels = [...new Set([...chunkMeshes.values()].map((chunk) => chunk.userData.label))].sort((a, b) => a - b);
+  partsPanel.setParts(labels.map((value) => ({
+    value,
+    name: labelNames[value] || `Label ${value}`,
+    color: `rgb(${(labelColors[value] || [255, 0, 0]).join(', ')})`
+  })));
+};
+
+// The viewer tells the colours and names of the labels, now and when its labelset changes
+window.setRender3DLabels = (colors, names) => {
+  setLabelColors(JSON.parse(JSON.stringify(colors || {})), JSON.parse(JSON.stringify(names || {})));
+  refreshParts();
+};
 
 // The section displayed in the slice viewer: a transparent slab, one voxel thick,
 // across the volume.
@@ -105,8 +124,8 @@ const contourOfChunks = (axis, where) => {
   const parts = [];
   let total = 0;
   chunkMeshes.forEach((chunk, key) => {
-    // the vertices of a chunk are in the voxels from one before its first cell to its last
-    // the key is the label, and the chunk's coordinates
+    if (!chunk.visible) { return; }
+    // the key is the label, and the chunk's coordinates; its vertices are in the voxels from one before its first cell to its last
     const first = Number(key.split('|')[1].split(',')[axis]) * CHUNK_SIZE;
     const pd = volume.pixdim[axis];
     if (where < (first - 1) * pd - 1e-3 || where > (first + CHUNK_SIZE) * pd + 1e-3) { return; }
@@ -178,6 +197,8 @@ window.render3DSectionState = () => ({
   chunks: chunkMeshes.size,
   labels: [...chunkMeshes.values()].reduce((out, chunk) => ({ ...out, [chunk.userData.label]: chunk.material.color.getHex() }), {}),
   shading: activeShading,
+  hidden: partsPanel ? [...partsPanel.hidden].sort((a, b) => a - b) : [],
+  visibleLabels: [...new Set([...chunkMeshes.values()].filter((chunk) => chunk.visible).map((chunk) => chunk.userData.label))].sort((a, b) => a - b),
   triangles: [...chunkMeshes.values()].reduce((n, chunk) => n + chunk.geometry.index.count / 3, 0),
   contourSegments: contourLine && contourLine.visible ? contourSegments : 0,
   position: sectionSlab ? sectionSlab.position.toArray() : null,
@@ -192,7 +213,7 @@ const askViewerForSection = () => {
       section = viewer.getSectionPlane();
     }
     if (viewer && typeof viewer.getLabelColors === 'function') {
-      setLabelColors(JSON.parse(JSON.stringify(viewer.getLabelColors())));
+      setLabelColors(JSON.parse(JSON.stringify(viewer.getLabelColors())), JSON.parse(JSON.stringify(viewer.getLabelNames())));
     }
   } catch (err) {
     console.log('render3D: no section from the viewer', err.message);
@@ -263,6 +284,12 @@ const createShadingPanel = () => {
   return panel;
 };
 
+// the parts hidden in the list are not shown, and have no contour
+const applyVisibility = () => {
+  chunkMeshes.forEach((chunk) => { chunk.visible = !partsPanel.hidden.has(chunk.userData.label); });
+  updateSection();
+};
+
 // eslint-disable-next-line max-statements
 const createScene = (meshCenter) => {
   renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -291,6 +318,9 @@ const createScene = (meshCenter) => {
   trackball = new TrackballControls(camera, renderer.domElement);
 
   window.addEventListener('resize', onWindowResize, false);
+
+  partsPanel = createPartsPanel(applyVisibility);
+  document.body.appendChild(partsPanel.element);
 
   world = new THREE.Group();
   world.position.copy(meshCenter).negate();
@@ -376,8 +406,10 @@ const createScene = (meshCenter) => {
  * @param {boolean} all Whether they are all the chunks there are: the others go
  * @returns {void}
  */
+// eslint-disable-next-line max-statements
 const applyChunks = (chunks, all) => {
   const present = new Set();
+  // eslint-disable-next-line max-statements
   chunks.forEach(({ key, label, positions, indices, normals }) => {
     const old = chunkMeshes.get(key);
     if (indices.length === 0) { return; }
@@ -392,6 +424,7 @@ const applyChunks = (chunks, all) => {
     } else {
       const chunk = new THREE.Mesh(geometry, materialFor(label));
       chunk.userData.label = label;
+      chunk.visible = !partsPanel.hidden.has(label);
       world.add(chunk);
       chunkMeshes.set(key, chunk);
     }
@@ -406,8 +439,10 @@ const applyChunks = (chunks, all) => {
       chunkMeshes.delete(key);
     }
   });
+  refreshParts();
   updateSection();
 };
+
 
 /**
  * Where to center the view the first time: on the surface, or on the volume if there is none

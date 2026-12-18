@@ -1115,6 +1115,21 @@ export const AtlasMakerInteraction = {
   },
 
   /**
+   * @function getLabelNames
+   * @desc The names of the labels of the annotation, for the list of the parts of the 3D rendering.
+   * @returns {object} The name of each label value
+   */
+  getLabelNames: function () {
+    const me = AtlasMakerWidget;
+    const names = {};
+    if(me.ontology && Array.isArray(me.ontology.labels)) {
+      me.ontology.labels.forEach((label) => { names[label.value] = label.name; });
+    }
+
+    return names;
+  },
+
+  /**
    * @function sendLabelsToRender3D
    * @desc Tell the 3D rendering, in its popup or in the viewer, the colours of the labels.
    * @returns {void}
@@ -1124,7 +1139,7 @@ export const AtlasMakerInteraction = {
     const target = me.getRender3DWindow();
     if(!target) { return; }
     try {
-      if(typeof target.setRender3DLabels === 'function') { target.setRender3DLabels(me.getLabelColors()); }
+      if(typeof target.setRender3DLabels === 'function') { target.setRender3DLabels(me.getLabelColors(), me.getLabelNames()); }
     } catch(err) {
       console.log('render3D: labels not sent', err.message);
     }

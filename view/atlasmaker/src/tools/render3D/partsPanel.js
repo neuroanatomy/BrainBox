@@ -1,0 +1,84 @@
+// The list of the parts of the mesh (one per label): a button that discloses it, a
+// checkbox to hide or show each part, a button to show only one, one to show all.
+// Plain DOM, not part of the HTMLMesh panel: the list is long, it scrolls, and a
+// label's name is text from a labelset, always set as text, never as markup.
+
+const element = (tag, props = {}, children = []) => {
+  const el = document.createElement(tag);
+  Object.assign(el, props);
+  children.forEach((child) => el.appendChild(child));
+
+  return el;
+};
+
+/**
+ * @param {function} onChange Called when the parts shown change
+ * @returns {{element: HTMLElement, hidden: Set<number>, setParts: function}} The panel, the labels hidden, and how to give it the parts there are
+ */
+export const createPartsPanel = (onChange) => {
+  const hidden = new Set();
+  let parts = []; // [{value, name, color: 'rgb(r, g, b)'}]
+
+  const toggle = element('button', { id: 'parts-toggle', type: 'button', textContent: 'Parts', title: 'Show or hide the parts of the mesh' });
+  toggle.setAttribute('aria-expanded', 'false');
+  const list = element('div', { id: 'parts-list', hidden: true });
+  const root = element('div', { id: 'parts' }, [toggle, list]);
+
+  const render = () => {
+    const showAll = element('button', { type: 'button', id: 'parts-all', textContent: 'Show all', title: 'Show all the parts' });
+    showAll.addEventListener('click', () => { hidden.clear(); render(); onChange(); });
+    const shown = parts.filter((part) => !hidden.has(part.value)).length;
+    const actions = element('div', { className: 'parts-actions' }, [
+      element('span', { textContent: `${shown} of ${parts.length} shown` }),
+      showAll
+    ]);
+    const rows = parts.map((part) => {
+      const checkbox = element('input', { type: 'checkbox', checked: !hidden.has(part.value) });
+      checkbox.dataset.label = part.value;
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) { hidden.delete(part.value); } else { hidden.add(part.value); }
+        render();
+        onChange();
+      });
+      const swatch = element('span', { className: 'part-swatch' });
+      swatch.style.backgroundColor = part.color;
+      const only = element('button', { type: 'button', textContent: 'only', title: `Show only ${part.name}` });
+      only.dataset.label = part.value;
+      only.addEventListener('click', () => {
+        hidden.clear();
+        parts.forEach((other) => { if (other.value !== part.value) { hidden.add(other.value); } });
+        render();
+        onChange();
+      });
+      const row = element('div', { className: hidden.has(part.value) ? 'part is-hidden' : 'part' }, [
+        element('label', {}, [checkbox, swatch, element('span', { className: 'part-name', textContent: part.name })]),
+        only
+      ]);
+      row.dataset.label = part.value;
+
+      return row;
+    });
+    list.replaceChildren(actions, ...rows);
+  };
+
+  toggle.addEventListener('click', () => {
+    list.hidden = !list.hidden;
+    toggle.setAttribute('aria-expanded', String(!list.hidden));
+  });
+
+  return {
+    element: root,
+    hidden,
+
+    /**
+     * @param {object[]} newParts The parts there are, {value, name, color}, in order
+     * @returns {void}
+     */
+    setParts: (newParts) => {
+      const same = newParts.length === parts.length && newParts.every((part, i) => ['value', 'name', 'color'].every((k) => part[k] === parts[i][k]));
+      if (same) { return; }
+      parts = newParts;
+      render();
+    }
+  };
+};
