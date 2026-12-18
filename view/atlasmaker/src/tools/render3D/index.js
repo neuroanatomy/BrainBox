@@ -103,7 +103,7 @@ const createShadingPanel = () => {
 };
 
 // eslint-disable-next-line max-statements
-const createMesh = (vertices, faces) => {
+const createMesh = (positions, indices) => {
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setClearColor(0x000000);
@@ -132,9 +132,8 @@ const createMesh = (vertices, faces) => {
   window.addEventListener('resize', onWindowResize, false);
 
   const geometry = new THREE.BufferGeometry();
-  const verts = new Float32Array(vertices.flat());
-  geometry.setAttribute('position', new THREE.BufferAttribute(verts, 3));
-  geometry.setIndex(faces.flat());
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.center();
 
   geometry.computeVertexNormals();
@@ -286,13 +285,14 @@ const meshVolume = (niigz) => {
   const brain = configureNifti(niigz);
   brain.level = level;
 
+  // the volume is handed over to the worker, not copied
   snw.postMessage([
     brain.dim,
     brain.datatype,
     brain.pixdim,
     brain.level,
     brain.data
-  ]);
+  ], [brain.data.buffer]);
 };
 
 /**
@@ -361,8 +361,8 @@ const init = () => {
 };
 
 snw.addEventListener('message', (event) => {
-  const [vertices, faces] = event.data;
-  createMesh(vertices, faces);
+  const [positions, indices] = event.data;
+  createMesh(positions, indices);
   document.getElementById('splash').remove();
   animate();
 });

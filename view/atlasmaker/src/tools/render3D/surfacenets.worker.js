@@ -1,11 +1,10 @@
-import surfacenets from './surfacenets.js';
+import surfaceNets from './surfacenets.js';
 
 export default function worker (self) {
   self.addEventListener('message', (e) => {
-    // console.log('Worker: Message received from main script:', e.data);
-    const sn = surfacenets();
-    const [dim, datatype, pixdim, level, data] = e.data;
-    const g = sn.init({dim, datatype, pixdim, level, data});
-    self.postMessage([g.vertices, g.faces]);
+    const [dim, , pixdim, level, data] = e.data;
+    const { positions, indices } = surfaceNets(data, dim, pixdim, level);
+    // the buffers are handed over, not copied
+    self.postMessage([positions, indices], [positions.buffer, indices.buffer]);
   });
 }
