@@ -56,7 +56,34 @@ const materials = {
   flat: new THREE.MeshPhongMaterial({ color: 0xdddddd, flatShading: true, ...offset })
 };
 
-let activeShading = 'normal';
+let activeShading = 'labels';
+
+// Each label has its own mesh, in the colour of the label (from the viewer's labelset).
+// A label the labelset does not have is red, as in the viewer.
+let labelColors = {}; // value -> [r, g, b]
+const labelMaterials = new Map(); // value -> material
+// the colours of the labelset are sRGB, as on the slices
+const colorOf = (label) => {
+  const [r, g, b] = labelColors[label] || [255, 0, 0];
+
+  return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
+};
+const materialFor = (label) => {
+  if (activeShading !== 'labels') { return materials[activeShading]; }
+  if (!labelMaterials.has(label)) {
+    labelMaterials.set(label, new THREE.MeshPhongMaterial({ color: colorOf(label), shininess: 20, ...offset }));
+  }
+
+  return labelMaterials.get(label);
+};
+
+const setLabelColors = (colors) => {
+  labelColors = colors || {};
+  labelMaterials.forEach((material, label) => { material.color.copy(colorOf(label)); });
+};
+
+// The viewer tells the colours of the labels, now and when its labelset changes
+window.setRender3DLabels = (colors) => { setLabelColors(JSON.parse(JSON.stringify(colors || {}))); };
 
 // The section displayed in the slice viewer: a transparent slab, one voxel thick,
 // across the volume.
@@ -79,7 +106,8 @@ const contourOfChunks = (axis, where) => {
   let total = 0;
   chunkMeshes.forEach((chunk, key) => {
     // the vertices of a chunk are in the voxels from one before its first cell to its last
-    const first = Number(key.split(',')[axis]) * CHUNK_SIZE;
+    // the key is the label, and the chunk's coordinates
+    const first = Number(key.split('|')[1].split(',')[axis]) * CHUNK_SIZE;
     const pd = volume.pixdim[axis];
     if (where < (first - 1) * pd - 1e-3 || where > (first + CHUNK_SIZE) * pd + 1e-3) { return; }
     const { position } = chunk.geometry.attributes;
@@ -148,6 +176,8 @@ window.render3DSectionState = () => ({
   section,
   visible: Boolean(sectionSlab && sectionSlab.visible),
   chunks: chunkMeshes.size,
+  labels: [...chunkMeshes.values()].reduce((out, chunk) => ({ ...out, [chunk.userData.label]: chunk.material.color.getHex() }), {}),
+  shading: activeShading,
   triangles: [...chunkMeshes.values()].reduce((n, chunk) => n + chunk.geometry.index.count / 3, 0),
   contourSegments: contourLine && contourLine.visible ? contourSegments : 0,
   position: sectionSlab ? sectionSlab.position.toArray() : null,
@@ -160,6 +190,9 @@ const askViewerForSection = () => {
     const viewer = (window.opener || (window.parent !== window ? window.parent : null) || {}).AtlasMakerWidget;
     if (viewer && typeof viewer.getSectionPlane === 'function') {
       section = viewer.getSectionPlane();
+    }
+    if (viewer && typeof viewer.getLabelColors === 'function') {
+      setLabelColors(JSON.parse(JSON.stringify(viewer.getLabelColors())));
     }
   } catch (err) {
     console.log('render3D: no section from the viewer', err.message);
@@ -184,15 +217,13 @@ const createShadingPanel = () => {
   const activeStyle = 'background:#4a9eff; color:#fff; border-color:#4a9eff;';
   const inactiveStyle = 'background:#333; color:#ccc; border-color:#666;';
 
-  const btnNormal = document.createElement('button');
-  btnNormal.textContent = 'Normal';
-  btnNormal.style.cssText = btnStyle + activeStyle;
-  panel.appendChild(btnNormal);
-
-  const btnFlat = document.createElement('button');
-  btnFlat.textContent = 'Flat';
-  btnFlat.style.cssText = btnStyle + inactiveStyle;
-  panel.appendChild(btnFlat);
+  const buttons = {};
+  [['labels', 'Labels'], ['normal', 'Normal'], ['flat', 'Flat']].forEach(([mode, text]) => {
+    buttons[mode] = document.createElement('button');
+    buttons[mode].textContent = text;
+    buttons[mode].style.cssText = btnStyle + (mode === activeShading ? activeStyle : inactiveStyle);
+    panel.appendChild(buttons[mode]);
+  });
 
   const btnSection = document.createElement('button');
   btnSection.textContent = 'Section plane';
@@ -205,16 +236,13 @@ const createShadingPanel = () => {
       return;
     }
     activeShading = mode;
-    materials[mode].needsUpdate = true;
-    chunkMeshes.forEach((chunk) => { chunk.material = materials[mode]; });
-
-    if (mode === 'normal') {
-      btnNormal.style.cssText = btnStyle + activeStyle;
-      btnFlat.style.cssText = btnStyle + inactiveStyle;
-    } else {
-      btnNormal.style.cssText = btnStyle + inactiveStyle;
-      btnFlat.style.cssText = btnStyle + activeStyle;
-    }
+    chunkMeshes.forEach((chunk) => {
+      chunk.material = materialFor(chunk.userData.label);
+      chunk.material.needsUpdate = true;
+    });
+    Object.entries(buttons).forEach(([name, button]) => {
+      button.style.cssText = btnStyle + (name === mode ? activeStyle : inactiveStyle);
+    });
 
     // refresh the HTMLMesh texture
     if (htmlMesh) {
@@ -222,8 +250,7 @@ const createShadingPanel = () => {
     }
   };
 
-  btnNormal.addEventListener('click', () => { setShading('normal'); });
-  btnFlat.addEventListener('click', () => { setShading('flat'); });
+  Object.keys(buttons).forEach((mode) => { buttons[mode].addEventListener('click', () => { setShading(mode); }); });
   btnSection.addEventListener('click', () => {
     sectionVisible = !sectionVisible;
     btnSection.style.cssText = btnStyle + (sectionVisible ? activeStyle : inactiveStyle) + `margin-top:${12 * dpr}px;`;
@@ -351,7 +378,7 @@ const createScene = (meshCenter) => {
  */
 const applyChunks = (chunks, all) => {
   const present = new Set();
-  chunks.forEach(({ key, positions, indices, normals }) => {
+  chunks.forEach(({ key, label, positions, indices, normals }) => {
     const old = chunkMeshes.get(key);
     if (indices.length === 0) { return; }
     present.add(key);
@@ -363,7 +390,8 @@ const applyChunks = (chunks, all) => {
       old.geometry.dispose();
       old.geometry = geometry;
     } else {
-      const chunk = new THREE.Mesh(geometry, materials[activeShading]);
+      const chunk = new THREE.Mesh(geometry, materialFor(label));
+      chunk.userData.label = label;
       world.add(chunk);
       chunkMeshes.set(key, chunk);
     }

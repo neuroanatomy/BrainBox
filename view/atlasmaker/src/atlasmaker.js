@@ -852,6 +852,8 @@ const me = {
     me.ontology.labels.forEach(function(o, i) { me.ontology.valueToIndex[o.value]=i; });
     // to clear the region name being displayed on the info text-layer when having used eyedrop
     delete me.info.region;
+    // the 3D rendering, if open, colours its labels with this ontology
+    if(typeof me.sendLabelsToRender3D === 'function') { me.sendLabelsToRender3D(); }
   },
 
   /**

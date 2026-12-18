@@ -107,9 +107,11 @@ let sharedBuffer = new Int32Array(0);
  * @param {number} level The surface level
  * @param {object} region {scan, emit, draw}, each {lo: number[3], hi: number[3]}
  * @param {boolean} extras Also give the normals and the cell of each vertex, and drop the vertices no drawn face uses
+ * @param {number} [label] Mesh the voxels of this value, as a binary mask, instead of those from `level` up
  * @returns {{positions: Float32Array, indices: Uint32Array, normals: (Float32Array|undefined), cells: (Int32Array|undefined)}} xyz triplets and triangles as index triplets
  */
-const meshRegion = (data, dims, pixdims, level, region, extras) => {
+const meshRegion = (data, dims, pixdims, level, region, extras, label) => {
+  const labelled = typeof label !== 'undefined';
   const d0 = dims[0],
     d1 = dims[1];
   const { scan, emit, draw } = region;
@@ -166,7 +168,8 @@ const meshRegion = (data, dims, pixdims, level, region, extras) => {
         const m = mRow + x[0];
         let mask = 0;
         for (let g = 0; g < 8; ++g) {
-          const p = data[n + offsets[g]] - level;
+          const raw = data[n + offsets[g]];
+          const p = labelled ? (raw === label ? 0 : -1) : raw - level;
           grid[g] = p;
           if (p < 0) { mask |= 1 << g; }
         }
@@ -318,9 +321,10 @@ const surfaceNets = (data, dims, pixdims, level) => {
  * @param {number} level The surface level
  * @param {number[]} chunk Chunk coordinates
  * @param {number} size Chunk size, in cells
+ * @param {number} [label] Mesh the voxels of this value, as a binary mask, instead of those from `level` up
  * @returns {{positions: Float32Array, indices: Uint32Array, normals: Float32Array, cells: Int32Array}} like surfaceNets, with the normals and the cell (index of its lowest voxel) of each vertex
  */
-const surfaceNetsChunk = (data, dims, pixdims, level, chunk, size) => {
+const surfaceNetsChunk = (data, dims, pixdims, level, chunk, size, label) => {
   const last = dims.map((d) => d - 2); // last cell
   const drawLo = chunk.map((c) => c * size);
   const drawHi = drawLo.map((lo, a) => Math.min(lo + size - 1, last[a]));
@@ -330,7 +334,7 @@ const surfaceNetsChunk = (data, dims, pixdims, level, chunk, size) => {
   const emit = { lo: drawLo.map((v) => Math.max(v - 1, 0)), hi: drawHi.map((v, a) => Math.min(v + 1, last[a])) };
   const scan = { lo: emit.lo.map((v) => Math.max(v - 1, 0)), hi: emit.hi };
 
-  return meshRegion(data, dims, pixdims, level, { scan, emit, draw: { lo: drawLo, hi: drawHi } }, true);
+  return meshRegion(data, dims, pixdims, level, { scan, emit, draw: { lo: drawLo, hi: drawHi } }, true, label);
 };
 
 module.exports = surfaceNets;

@@ -1100,6 +1100,37 @@ export const AtlasMakerInteraction = {
   },
 
   /**
+   * @function getLabelColors
+   * @desc The colours of the labels of the annotation, for the 3D rendering to colour its meshes with.
+   * @returns {object} The colour [r, g, b] of each label value
+   */
+  getLabelColors: function () {
+    const me = AtlasMakerWidget;
+    const colors = {};
+    if(me.ontology && Array.isArray(me.ontology.labels)) {
+      me.ontology.labels.forEach((label) => { colors[label.value] = label.color; });
+    }
+
+    return colors;
+  },
+
+  /**
+   * @function sendLabelsToRender3D
+   * @desc Tell the 3D rendering, in its popup or in the viewer, the colours of the labels.
+   * @returns {void}
+   */
+  sendLabelsToRender3D: function () {
+    const me = AtlasMakerWidget;
+    const target = me.getRender3DWindow();
+    if(!target) { return; }
+    try {
+      if(typeof target.setRender3DLabels === 'function') { target.setRender3DLabels(me.getLabelColors()); }
+    } catch(err) {
+      console.log('render3D: labels not sent', err.message);
+    }
+  },
+
+  /**
    * @function getRender3DWindow
    * @desc The window of the 3D rendering, in the viewer or in its popup.
    * @returns {Window|null} It, or null if there is none open (and then nothing is kept for it)

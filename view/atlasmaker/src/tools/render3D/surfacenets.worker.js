@@ -5,7 +5,7 @@ export default function worker (self) {
 
   // the chunks are handed over, not copied
   const send = (chunks, all) => {
-    const out = chunks.map(({ key, positions, indices, normals }) => ({ key, positions, indices, normals }));
+    const out = chunks.map(({ key, label, positions, indices, normals }) => ({ key, label, positions, indices, normals }));
     const transfer = out.flatMap((chunk) => [chunk.positions.buffer, chunk.indices.buffer, chunk.normals.buffer]);
     self.postMessage({ chunks: out, all }, transfer);
   };
@@ -13,7 +13,7 @@ export default function worker (self) {
   self.addEventListener('message', (e) => {
     const m = e.data;
     if (m.cmd === 'init') {
-      mesher = createChunkMesher(m.data, m.dim, m.pixdim, m.level);
+      mesher = createChunkMesher(m.data, m.dim, m.pixdim);
       send(mesher.meshAll(), true);
     } else if (mesher && m.cmd === 'edit') {
       const keys = mesher.edit(m.indices, m.values);

@@ -72,15 +72,15 @@ describe('chunked surface nets', function() {
   [['sparse', blob(1, 1)], ['dense', blob(2, 3)]].forEach(([name, data]) => {
     it(`with one chunk gives the surface of surfaceNets (${name})`, function() {
       const whole = surfaceNets(data, dim, pixdim, 1);
-      const [chunk] = createChunkMesher(data.slice(), dim, pixdim, 1, 64).meshAll();
+      const [chunk] = createChunkMesher(data.slice(), dim, pixdim, 64).meshAll();
       expect(chunk.positions.length).to.equal(whole.positions.length);
       expect(byPosition(chunk.positions, chunk.indices).sort()).to.deep.equal(byPosition(whole.positions, whole.indices).sort());
     });
 
     [4, 8].forEach((size) => {
       it(`in chunks of ${size} gives the faces and the normals of one chunk (${name})`, function() {
-        const one = createChunkMesher(data.slice(), dim, pixdim, 1, 64).meshAll();
-        const many = createChunkMesher(data.slice(), dim, pixdim, 1, size).meshAll();
+        const one = createChunkMesher(data.slice(), dim, pixdim, 64).meshAll();
+        const many = createChunkMesher(data.slice(), dim, pixdim, size).meshAll();
         expect(many.length).to.be.above(1);
         // every face in exactly one chunk
         const faces = many.flatMap(byCell).sort();
@@ -95,7 +95,7 @@ describe('chunked surface nets', function() {
   });
 
   it('has the same vertices at the borders of two chunks', function() {
-    const many = createChunkMesher(blob(2, 3), dim, pixdim, 1, 4).meshAll();
+    const many = createChunkMesher(blob(2, 3), dim, pixdim, 4).meshAll();
     const seen = new Map();
     many.forEach((c) => c.cells.forEach((cell, v) => {
       const p = Array.from(c.positions.subarray(3 * v, 3 * v + 3)).join(',');
@@ -105,9 +105,52 @@ describe('chunked surface nets', function() {
   });
 
   it('is empty for an empty volume, a full one, and a volume of one voxel across', function() {
-    expect(createChunkMesher(new Uint8Array(1000), [10, 10, 10], [1, 1, 1], 1, 4).meshAll()).to.have.lengthOf(0);
-    expect(createChunkMesher(new Uint8Array(1000).fill(1), [10, 10, 10], [1, 1, 1], 1, 4).meshAll()).to.have.lengthOf(0);
-    expect(createChunkMesher(new Uint8Array(100).fill(1), [10, 10, 1], [1, 1, 1], 1, 4).meshAll()).to.have.lengthOf(0);
+    expect(createChunkMesher(new Uint8Array(1000), [10, 10, 10], [1, 1, 1], 4).meshAll()).to.have.lengthOf(0);
+    expect(createChunkMesher(new Uint8Array(1000).fill(1), [10, 10, 10], [1, 1, 1], 4).meshAll()).to.have.lengthOf(0);
+    expect(createChunkMesher(new Uint8Array(100).fill(1), [10, 10, 1], [1, 1, 1], 4).meshAll()).to.have.lengthOf(0);
+  });
+
+  describe('with several labels', function() {
+    // blobs of labels 1 to 3, each voxel of a blob given its label
+    const labelled = (seed) => {
+      const rand = lcg(seed);
+      const data = new Uint8Array(dim[0] * dim[1] * dim[2]);
+      [blob(seed, 2), blob(seed + 1, 2), blob(seed + 2, 1)].forEach((mask, n) => {
+        mask.forEach((v, i) => { if (v && rand() < 0.9) { data[i] = n + 1; } });
+      });
+
+      return data;
+    };
+    const ofLabel = (meshes, label) => meshes.filter((m) => m.label === label);
+
+    it('has one mesh per label and chunk, named by both', function() {
+      const meshes = createChunkMesher(labelled(5), dim, pixdim, 8).meshAll();
+      expect(new Set(meshes.map((m) => m.label))).to.deep.equal(new Set([1, 2, 3]));
+      meshes.forEach((m) => expect(m.key).to.match(new RegExp(`^${m.label}\\|\\d+,\\d+,\\d+$`)));
+      expect(new Set(meshes.map((m) => m.key)).size).to.equal(meshes.length);
+    });
+
+    [4, 8].forEach((size) => {
+      it(`gives each label the surface of its own mask, faces and normals (chunks of ${size})`, function() {
+        const data = labelled(5);
+        const meshes = createChunkMesher(data.slice(), dim, pixdim, size).meshAll();
+        [1, 2, 3].forEach((label) => {
+          const mask = data.map((v) => (v === label ? 1 : 0));
+          const [alone] = createChunkMesher(mask, dim, pixdim, 64).meshAll();
+          const mine = ofLabel(meshes, label);
+          expect(mine.flatMap(byCell).sort()).to.deep.equal(byCell(alone).sort());
+          const reference = normalsByCell([alone]);
+          normalsByCell(mine).forEach((normal, cell) => {
+            reference.get(cell).forEach((value, k) => expect(normal[k]).to.be.closeTo(value, 1e-4));
+          });
+        });
+      });
+    });
+
+    it('does not mesh label 0', function() {
+      const meshes = createChunkMesher(labelled(5), dim, pixdim, 8).meshAll();
+      expect(meshes.some((m) => m.label === 0)).to.equal(false);
+    });
   });
 
   describe('editing', function() {
@@ -130,7 +173,7 @@ describe('chunked surface nets', function() {
 
     [4, 8].forEach((size) => {
       it(`only the chunks an edit marks need meshing again (chunks of ${size})`, function() {
-        const mesher = createChunkMesher(blob(3, 2), dim, pixdim, 1, size);
+        const mesher = createChunkMesher(blob(3, 2), dim, pixdim, size);
         const current = new Map(mesher.meshAll().map((c) => [c.key, c]));
         const rand = lcg(7);
         for (let round = 0; round < 40; round += 1) {
@@ -153,7 +196,7 @@ describe('chunked surface nets', function() {
 
     it('marks no chunk for an edit that changes nothing, and at most 8 for a voxel', function() {
       const data = blob(3, 2);
-      const mesher = createChunkMesher(data, dim, pixdim, 1, 4);
+      const mesher = createChunkMesher(data, dim, pixdim, 4);
       expect(mesher.edit([5], [data[5]]).size).to.equal(0);
       for (let i = 0; i < data.length; i += 7) {
         expect(mesher.edit([i], [1 - data[i]]).size).to.be.within(1, 8);
@@ -161,11 +204,57 @@ describe('chunked surface nets', function() {
       }
     });
 
+    it('follows edits that change a voxel from one label to another, add a label and remove one', function() {
+      const data = new Uint8Array(dim[0] * dim[1] * dim[2]);
+      const set = (x, y, z, v) => ({ i: x + dim[0] * (y + dim[1] * z), v });
+      for (let z = 4; z < 9; z += 1) {
+        for (let y = 4; y < 9; y += 1) {
+          for (let x = 4; x < 9; x += 1) { data[x + dim[0] * (y + dim[1] * z)] = x < 6 ? 1 : 2; }
+        }
+      }
+      const mesher = createChunkMesher(data, dim, pixdim, 4);
+      const current = new Map(mesher.meshAll().map((c) => [c.key, c]));
+      const apply = (voxels) => {
+        const keys = mesher.edit(voxels.map((e) => e.i), voxels.map((e) => e.v));
+        remeshed(mesher, current, keys);
+        same(current, mesher);
+      };
+      // label 1 voxels take label 2
+      apply([set(4, 4, 4, 2), set(5, 4, 4, 2), set(4, 5, 4, 2)]);
+      // a new label, far away
+      apply([set(15, 12, 18, 7), set(16, 12, 18, 7)]);
+      expect([...current.values()].some((c) => c.label === 7)).to.equal(true);
+      // and gone again
+      apply([set(15, 12, 18, 0), set(16, 12, 18, 0)]);
+      expect([...current.values()].some((c) => c.label === 7)).to.equal(false);
+      // label 1 erased altogether
+      const ones = [];
+      data.forEach((v, i) => { if (v === 1) { ones.push({ i, v: 0 }); } });
+      apply(ones);
+      expect([...current.values()].some((c) => c.label === 1)).to.equal(false);
+    });
+
+    it('follows random edits among several labels', function() {
+      const rand = lcg(11);
+      const mesher = createChunkMesher(new Uint8Array(dim[0] * dim[1] * dim[2]).map((_, i) => (i % 97 < 20 ? 1 + (i % 3) : 0)), dim, pixdim, 8);
+      const current = new Map(mesher.meshAll().map((c) => [c.key, c]));
+      for (let round = 0; round < 30; round += 1) {
+        const indices = [];
+        const values = [];
+        for (let i = 0; i < 1 + Math.floor(rand() * 10); i += 1) {
+          indices.push(Math.floor(rand() * dim[0] * dim[1] * dim[2]));
+          values.push(Math.floor(rand() * 4));
+        }
+        remeshed(mesher, current, mesher.edit(indices, values));
+        same(current, mesher);
+      }
+    });
+
     it('meshes again everything for a new volume', function() {
-      const mesher = createChunkMesher(blob(3, 2), dim, pixdim, 1, 8);
+      const mesher = createChunkMesher(blob(3, 2), dim, pixdim, 8);
       const other = blob(9, 2);
       mesher.setData(other.slice());
-      const fresh = createChunkMesher(other.slice(), dim, pixdim, 1, 8).meshAll();
+      const fresh = createChunkMesher(other.slice(), dim, pixdim, 8).meshAll();
       expect(mesher.meshAll().map((c) => c.key)).to.deep.equal(fresh.map((c) => c.key));
     });
   });

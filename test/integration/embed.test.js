@@ -743,6 +743,65 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
       }
     }).timeout(U.longTimeout);
 
+    it('makes one mesh per label, in the colour of the label', async function () {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 700, height: 700 });
+      let atlas = null;
+      await page.setRequestInterception(true);
+      page.on('request', (req) => {
+        if (!U.isLocalURL(req.url())) { req.abort(); } else if (atlas && req.url().includes('/Atlas.nii.gz')) {
+          req.respond({ status: 200, contentType: 'application/gzip', headers: { 'Access-Control-Allow-Origin': '*' }, body: atlas });
+        } else { req.continue(); }
+      });
+      try {
+        await page.goto(embedURL('&view=cor'), { waitUntil: 'domcontentloaded' });
+        await waitForSlice(page);
+        const { dim, pixdim } = await page.evaluate(() => ({ dim: window.AtlasMakerWidget.User.dim, pixdim: window.AtlasMakerWidget.User.pixdim }));
+        const nii = Buffer.alloc(352 + dim[0] * dim[1] * dim[2]);
+        dim.forEach((d, n) => { nii.writeInt16LE(d, 42 + 2 * n); nii.writeFloatLE(pixdim[n], 80 + 4 * n); });
+        nii.writeInt16LE(2, 72);
+        nii.writeFloatLE(352, 108);
+        // two labels side by side in the middle of the volume, and a third far away (not in the labelset)
+        const put = (x0, y0, z0, n, value) => {
+          for (let i = 0; i < n ** 3; i += 1) {
+            nii[352 + x0 + (i % n) + dim[0] * (y0 + (Math.floor(i / n) % n) + dim[1] * (z0 + Math.floor(i / n ** 2)))] = value;
+          }
+        };
+        put(100, 100, 100, 4, 1);
+        put(104, 100, 100, 4, 2);
+        put(20, 20, 20, 3, 200);
+        atlas = await new Promise((resolve, reject) => { zlib.gzip(nii, (err, out) => (err ? reject(err) : resolve(out))); });
+        assert.isTrue(await clickPlane(page, '3D'));
+        await page.waitForFunction(() => {
+          const frame = document.querySelector('#render3d-frame');
+          const s = frame && frame.contentWindow.render3DSectionState && frame.contentWindow.render3DSectionState();
+
+          return Boolean(s && s.chunks >= 3);
+        }, { timeout: U.longTimeout });
+        const hex = ([r, g, b]) => (r << 16) + (g << 8) + b;
+        const frameState = () => page.evaluate(() => document.querySelector('#render3d-frame').contentWindow.render3DSectionState());
+        const first = await frameState();
+        assert.strictEqual(first.shading, 'labels');
+        assert.deepStrictEqual(Object.keys(first.labels).sort(), ['1', '2', '200']);
+        const colors = await page.evaluate(() => window.AtlasMakerWidget.getLabelColors());
+        assert.strictEqual(first.labels[1], hex(colors[1] || [255, 0, 0]), 'label 1 has its colour in the labelset');
+        assert.strictEqual(first.labels[200], hex([255, 0, 0]), 'a label the labelset does not have is red');
+
+        // a labelset of the viewer with colours for the labels reaches the rendering
+        await page.evaluate(() => window.AtlasMakerWidget.configureOntology({
+          name: 'test',
+          labels: [{ name: 'one', value: 1, color: [10, 20, 30] }, { name: 'two', value: 2, color: [200, 100, 50] }]
+        }));
+        await page.waitForFunction(() => document.querySelector('#render3d-frame').contentWindow.render3DSectionState().labels[2] === (200 << 16) + (100 << 8) + 50, { timeout: U.mediumTimeout });
+        const after = await frameState();
+        assert.strictEqual(after.labels[1], hex([10, 20, 30]));
+        assert.strictEqual(after.labels[2], hex([200, 100, 50]));
+        assert.strictEqual(after.labels[200], hex([255, 0, 0]));
+      } finally {
+        await page.close();
+      }
+    }).timeout(U.longTimeout);
+
     it('follows the voxels painted in the viewer, meshing only what changed', async function () {
       const page = await browser.newPage();
       await page.setViewport({ width: 700, height: 700 });
