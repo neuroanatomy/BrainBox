@@ -12,11 +12,14 @@ import { textArea } from 'nwl-components/chat';
 import geometryModule from '../../shared/geometry.js';
 import showHideModule from '../../shared/showHide.js';
 import viewLinkModule from '../../shared/viewLink.js';
+import sectionPlaneModule from '../../shared/sectionPlane.js';
 
 // Showing and hiding elements (view/shared)
 const { show, hide } = showHideModule;
 // Measuring, placing and styling elements (view/shared)
 const { cssDimension, offset, setOffset, setStyle } = geometryModule;
+// Where the displayed section sits in the volume (view/shared)
+const { sectionPlane } = sectionPlaneModule;
 // Links to a plane and slice (view/shared)
 const { linkToView } = viewLinkModule;
 
@@ -362,6 +365,7 @@ export const AtlasMakerInteraction = {
     if(!me.isViewerReady()) { return; }
     me.User.slice = x;
     me.sendUserDataMessage(JSON.stringify({ 'slice':me.User.slice }));
+    me.sendSectionToRender3D();
     me.drawImages();
   },
 
@@ -1035,6 +1039,7 @@ export const AtlasMakerInteraction = {
     localStorage.brainbox = URL.createObjectURL(new Blob([me.encodeNifti()]));
 
     const newWindow = window.open('', 'Render 3D', 'width=800,height=600');
+    me.render3DPopup = newWindow;
     // with nwl-components' fonts, as the mriRender3D page the embed frames (UI kit step 13c)
     newWindow.document.write(`
         <html lang="en">
@@ -1078,6 +1083,40 @@ export const AtlasMakerInteraction = {
     frame.src = me.hostname + '/mri/render3d?' + params.toString();
     box.appendChild(frame);
     me.container.setAttribute('data-mode', '3d');
+  },
+
+  /**
+   * @function getSectionPlane
+   * @desc The plane of the section displayed, in voxel terms, for the 3D rendering
+   *       to draw (it asks for it when it starts, see sendSectionToRender3D for the rest).
+   * @returns {object|null} {view, axis, voxel}, see view/shared/sectionPlane.js
+   */
+  getSectionPlane: function () {
+    const me = AtlasMakerWidget;
+
+    return sectionPlane(me.User.s2v, me.User.view, me.User.slice);
+  },
+
+  /**
+   * @function sendSectionToRender3D
+   * @desc Tell the 3D rendering, in its popup or in the viewer, which section is
+   *       displayed now. Does nothing when there is none.
+   * @returns {void}
+   */
+  sendSectionToRender3D: function () {
+    const me = AtlasMakerWidget;
+    const frame = document.getElementById('render3d-frame');
+    const popup = me.render3DPopup && !me.render3DPopup.closed ? me.render3DPopup : null;
+    const target = frame ? frame.contentWindow : popup;
+    if(!target) { return; }
+    try {
+      if(typeof target.setRender3DSection === 'function') {
+        target.setRender3DSection(me.getSectionPlane());
+      }
+    } catch(err) {
+      // a window that left the origin has nothing to draw into
+      console.log('render3D: section not sent', err.message);
+    }
   },
 
   /**

@@ -87,6 +87,7 @@ export const AtlasMakerDraw = {
     setData(sliceSlider, { max: me.brainD-1, val: me.User.slice });
     sliceSlider.dispatchEvent(new CustomEvent('updateDisplay'));
 
+    me.sendSectionToRender3D();
     me.drawImages();
     me.initCursor();
   },

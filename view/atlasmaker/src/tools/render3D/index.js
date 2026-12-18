@@ -3,11 +3,20 @@ import 'nwl-components/tokens.css';
 import './style.css';
 import * as THREE from 'three';
 import { HTMLMesh } from 'three/examples/jsm/interactive/HTMLMesh.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js';
+import contourModule from '../../../../shared/sectionContour.js';
 import html from './index.html';
 import pako from 'pako';
+import sectionModule from '../../../../shared/sectionPlane.js';
+
+const { sectionBox } = sectionModule;
+const { sectionContour } = contourModule;
 
 let camera, renderer, scene, trackball;
+let contourMaterial; // its material, which has to know the size of the window
 let brainMesh, htmlMesh;
 const level = 1;
 let dot = 0; // dot for "wait" animation
@@ -34,14 +43,104 @@ const onWindowResize = () => {
   camera.aspect = W / H;
   camera.updateProjectionMatrix();
   updatePanelPosition();
+  if (contourMaterial) { contourMaterial.resolution.set(W, H); }
 };
 
+// polygonOffset: the contour lies on the surface, it has to win over it
+const offset = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
 const materials = {
-  normal: new THREE.MeshNormalMaterial(),
-  flat: new THREE.MeshPhongMaterial({ color: 0xdddddd, flatShading: true })
+  normal: new THREE.MeshNormalMaterial(offset),
+  flat: new THREE.MeshPhongMaterial({ color: 0xdddddd, flatShading: true, ...offset })
 };
 
 let activeShading = 'normal';
+
+// The section displayed in the slice viewer: a transparent slab, one voxel thick,
+// across the volume.
+const SECTION_COLOR = 0x999999;
+let volume = null; // { dim, pixdim } of the volume being meshed
+let section = null; // { view, axis, voxel }, from the viewer
+let sectionVisible = true;
+let sectionOrigin, sectionSlab; // the slab, and the group that puts it where the mesh is after centering
+let contourLine; // where the slab meets the surface
+let mesh = null; // { positions, indices, center }: the centered mesh, and where it was
+let contourSegments = 0;
+
+// eslint-disable-next-line max-statements
+const updateSection = () => {
+  if (!sectionSlab || !volume) { return; }
+  if (!section || !sectionVisible) {
+    sectionSlab.visible = false;
+    contourLine.visible = false;
+
+    return;
+  }
+  const { center, size } = sectionBox(volume.dim, volume.pixdim, section);
+  sectionSlab.position.set(...center);
+  sectionSlab.scale.set(...size);
+  sectionSlab.visible = true;
+
+  // the contour is in the coordinates of the centered mesh
+  const segments = sectionContour(mesh.positions, mesh.indices, section.axis, center[section.axis] - mesh.center.getComponent(section.axis));
+  contourSegments = segments.length / 6;
+  contourLine.visible = contourSegments > 0;
+  if (contourSegments > 0) { contourLine.geometry.setPositions(segments); }
+};
+
+// eslint-disable-next-line max-statements
+const createSection = (meshCenter, positions, indices) => {
+  mesh = { positions, indices, center: meshCenter };
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  sectionSlab = new THREE.Mesh(box, new THREE.MeshBasicMaterial({
+    color: SECTION_COLOR, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide
+  }));
+  sectionSlab.add(new THREE.LineSegments(
+    new THREE.EdgesGeometry(box),
+    new THREE.LineBasicMaterial({ color: SECTION_COLOR, transparent: true, opacity: 0.5, depthWrite: false })
+  ));
+  sectionSlab.visible = false;
+  // the slab is placed in volume coordinates, the mesh was centered: do the same
+  sectionOrigin = new THREE.Group();
+  sectionOrigin.position.copy(meshCenter).negate();
+  sectionOrigin.add(sectionSlab);
+  scene.add(sectionOrigin);
+
+  // bright and thick: where the displayed section meets the mask
+  contourMaterial = new LineMaterial({ color: 0xffd400, linewidth: 3 });
+  contourMaterial.resolution.set(window.innerWidth, window.innerHeight);
+  contourLine = new LineSegments2(new LineSegmentsGeometry(), contourMaterial);
+  contourLine.frustumCulled = false;
+  contourLine.visible = false;
+  scene.add(contourLine);
+  updateSection();
+};
+
+// The viewer tells which section it shows, now and each time it changes
+window.setRender3DSection = (plane) => {
+  section = plane;
+  updateSection();
+};
+
+// what is drawn, for the tests
+window.render3DSectionState = () => ({
+  section,
+  visible: Boolean(sectionSlab && sectionSlab.visible),
+  contourSegments: contourLine && contourLine.visible ? contourSegments : 0,
+  position: sectionSlab ? sectionSlab.position.toArray() : null,
+  scale: sectionSlab ? sectionSlab.scale.toArray() : null,
+  color: sectionSlab ? sectionSlab.material.color.getHex() : null
+});
+
+const askViewerForSection = () => {
+  try {
+    const viewer = (window.opener || (window.parent !== window ? window.parent : null) || {}).AtlasMakerWidget;
+    if (viewer && typeof viewer.getSectionPlane === 'function') {
+      section = viewer.getSectionPlane();
+    }
+  } catch (err) {
+    console.log('render3D: no section from the viewer', err.message);
+  }
+};
 
 // eslint-disable-next-line max-statements
 const createShadingPanel = () => {
@@ -71,6 +170,11 @@ const createShadingPanel = () => {
   btnFlat.style.cssText = btnStyle + inactiveStyle;
   panel.appendChild(btnFlat);
 
+  const btnSection = document.createElement('button');
+  btnSection.textContent = 'Section plane';
+  btnSection.style.cssText = btnStyle + activeStyle + `margin-top:${12 * dpr}px;`;
+  panel.appendChild(btnSection);
+
   const setShading = (mode) => {
     if (!brainMesh) {
 
@@ -96,6 +200,12 @@ const createShadingPanel = () => {
 
   btnNormal.addEventListener('click', () => { setShading('normal'); });
   btnFlat.addEventListener('click', () => { setShading('flat'); });
+  btnSection.addEventListener('click', () => {
+    sectionVisible = !sectionVisible;
+    btnSection.style.cssText = btnStyle + (sectionVisible ? activeStyle : inactiveStyle) + `margin-top:${12 * dpr}px;`;
+    updateSection();
+    if (htmlMesh) { htmlMesh.material.map.update(); }
+  });
 
   document.body.appendChild(panel);
 
@@ -134,11 +244,14 @@ const createMesh = (positions, indices) => {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeBoundingBox();
+  const meshCenter = geometry.boundingBox.getCenter(new THREE.Vector3());
   geometry.center();
 
   geometry.computeVertexNormals();
   brainMesh = new THREE.Mesh(geometry, materials[activeShading]);
   scene.add(brainMesh);
+  createSection(meshCenter, positions, indices);
 
   // HTMLMesh shading panel — attached to camera so it stays fixed on screen
   const panelDom = createShadingPanel();
@@ -284,6 +397,7 @@ const startWaitingAnimation = () => {
 const meshVolume = (niigz) => {
   const brain = configureNifti(niigz);
   brain.level = level;
+  volume = { dim: brain.dim.slice(), pixdim: brain.pixdim.slice() };
 
   // the volume is handed over to the worker, not copied
   snw.postMessage([
@@ -355,6 +469,7 @@ const loadHTML = () => {
 };
 
 const init = () => {
+  askViewerForSection();
   loadHTML();
   startWaitingAnimation();
   startRender3D();

@@ -6,6 +6,7 @@ const { assert } = chai;
 const chaiHttp = require('chai-http');
 chai.use(chaiHttp);
 const WebSocket = require('ws');
+const zlib = require('zlib');
 const U = require('../utils.js');
 
 const wshost = U.wsURL;
@@ -675,6 +676,69 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         assert.strictEqual(after.slice, before.slice, 'the slice must survive the round trip');
       } finally {
         browser.off('targetcreated', onTarget);
+        await page.close();
+      }
+    }).timeout(U.longTimeout);
+
+    it('draws the displayed section as a transparent slab in the 3D view, and moves it with the slice', async function () {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 700, height: 700 });
+      // The test brain has no saved annotation: the renderer is given a small
+      // synthetic one, with the dimensions of the brain.
+      let atlas = null;
+      await page.setRequestInterception(true);
+      page.on('request', (req) => {
+        if (!U.isLocalURL(req.url())) { req.abort(); } else if (atlas && req.url().includes('/Atlas.nii.gz')) {
+          req.respond({ status: 200, contentType: 'application/gzip', headers: { 'Access-Control-Allow-Origin': '*' }, body: atlas });
+        } else { req.continue(); }
+      });
+      const frameState = () => page.evaluate(() => {
+        const frame = document.querySelector('#render3d-frame');
+
+        return frame && frame.contentWindow.render3DSectionState ? frame.contentWindow.render3DSectionState() : null;
+      });
+      try {
+        await page.goto(embedURL('&view=cor'), { waitUntil: 'domcontentloaded' });
+        await waitForSlice(page);
+        const { dim, pixdim } = await page.evaluate(() => ({ dim: window.AtlasMakerWidget.User.dim, pixdim: window.AtlasMakerWidget.User.pixdim }));
+        const nii = Buffer.alloc(352 + dim[0] * dim[1] * dim[2]);
+        dim.forEach((d, n) => { nii.writeInt16LE(d, 42 + 2 * n); nii.writeFloatLE(pixdim[n], 80 + 4 * n); });
+        nii.writeInt16LE(2, 72); // uint8
+        nii.writeFloatLE(352, 108); // vox_offset
+        // a block of 5 voxels around the middle of the volume
+        for (let z = -2; z <= 2; z += 1) {
+          for (let y = -2; y <= 2; y += 1) {
+            for (let x = -2; x <= 2; x += 1) {
+              nii[352 + Math.floor(dim[0] / 2) + x + dim[0] * (Math.floor(dim[1] / 2) + y + dim[1] * (Math.floor(dim[2] / 2) + z))] = 1;
+            }
+          }
+        }
+        atlas = await new Promise((resolve, reject) => { zlib.gzip(nii, (err, out) => (err ? reject(err) : resolve(out))); });
+        assert.isTrue(await clickPlane(page, '3D'));
+        await page.waitForFunction(() => {
+          const frame = document.querySelector('#render3d-frame');
+          const state = frame && frame.contentWindow.render3DSectionState && frame.contentWindow.render3DSectionState();
+
+          return Boolean(state && state.visible);
+        }, { timeout: U.longTimeout });
+
+        const first = await frameState();
+        const expected = await page.evaluate(() => window.AtlasMakerWidget.getSectionPlane());
+        assert.strictEqual(first.section.view, 'cor');
+        assert.strictEqual(first.color, 0x999999, 'the slab is grey');
+        assert.isAbove(first.contourSegments, 0, 'the plane cuts the mask: its contour is drawn');
+        assert.deepStrictEqual(first.section, expected);
+        // one voxel thick along the axis the plane is perpendicular to, the volume's extent otherwise
+        const thin = first.scale.indexOf(Math.min(...first.scale));
+        assert.strictEqual(thin, expected.axis);
+
+        // another slice moves the slab, by that many voxels
+        await page.evaluate(() => window.AtlasMakerWidget.changeSlice(window.AtlasMakerWidget.User.slice + 10));
+        const moved = await frameState();
+        assert.strictEqual(Math.abs(moved.section.voxel - first.section.voxel), 10);
+        assert.strictEqual(moved.contourSegments, 0, 'ten slices away the plane no longer meets the mask');
+        assert.isAbove(Math.abs(moved.position[expected.axis] - first.position[expected.axis]), 0);
+      } finally {
         await page.close();
       }
     }).timeout(U.longTimeout);
