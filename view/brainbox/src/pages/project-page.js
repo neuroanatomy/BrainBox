@@ -235,8 +235,21 @@ const loadProjectFile = function (index) {
       }
       params.info = projectInfo.files.list[index];
 
-      if (annotations.volume[0]) {
-        params.annotationItemIndex = annotations.volume[0].annotationItemIndex;
+      // resume on the annotation edited last time on this MRI (see AtlasMakerWidget.rememberMRI)
+      const saved = BrainBox.savedMRI(info.url);
+      if (saved.view) {
+        params.view = saved.view;
+        params.slice = Number.isInteger(saved.slice) ? saved.slice : null;
+      }
+      const savedAtlas = saved.atlas;
+      const savedRow = annotations.volume.findIndex((v) => {
+        const atlas = info.mri.atlas[v.annotationItemIndex];
+
+        return atlas && atlas.filename === savedAtlas;
+      });
+      const firstVolume = Math.max(savedRow, 0);
+      if (annotations.volume[firstVolume]) {
+        params.annotationItemIndex = annotations.volume[firstVolume].annotationItemIndex;
       } else {
         params.annotationItemIndex = -1;
       }
@@ -275,9 +288,9 @@ const loadProjectFile = function (index) {
           // update in server
           saveAnnotations(aParamVolAnnot);
 
-          // select the first annotation by default
+          // select the annotation edited last time, else the first one
           // (should be read from project settings)
-          const firstRow = document.querySelector('#annotations tbody tr');
+          const firstRow = document.querySelectorAll('#annotations tbody tr')[firstVolume];
           if (firstRow) {
             firstRow.classList.add('selected');
             firstRow.setAttribute('aria-selected', 'true');
