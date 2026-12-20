@@ -540,6 +540,18 @@ const me = {
     // event connect: get keyboard events
     document.addEventListener('keydown', function(e) { me.keyDown(e); });
 
+    // The canvas and the tools cancel the focus change of a click, and keys are only handled
+    // while no field has the focus: using the viewer takes it out of the field (of the page,
+    // such as the MRI's name, or the chat) that had it. Capture: before anything stops it.
+    const leaveTextField = function(e) {
+      const textField = 'input, textarea, [contenteditable]:not([contenteditable="false"])';
+      const active = document.activeElement;
+      if (active && active.matches(textField) && !e.target.closest(textField)) { active.blur(); }
+    };
+    me.container.addEventListener('pointerdown', leaveTextField, true);
+    // the toolbar on its own too: the project page moves it out of the viewer's box
+    document.getElementById('tools-side').addEventListener('pointerdown', leaveTextField, true);
+
     // event connect: configure annotation tools
     document.getElementById('tools-minimized').addEventListener('click', function() { me.changeToolbarDisplay('maximize'); });
     me.push(document.getElementById('display-minimize'), function() { me.changeToolbarDisplay('minimize'); });

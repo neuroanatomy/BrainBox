@@ -181,6 +181,32 @@ describe('TESTING THE VIEWER CORE (atlasmaker.js)', function () {
       await page.waitForFunction((s) => AtlasMakerWidget.User.slice === s + 1, { timeout: U.shortTimeout }, before);
     }).timeout(U.longTimeout);
 
+    it('takes the focus from a text field of the page when the viewer or its tools are used', async function () {
+      viewer = await openViewer(browser);
+      const { page } = viewer;
+      // a field of the host page, such as the MRI's name on the project page
+      await page.evaluate(() => {
+        const field = document.createElement('div');
+        field.id = 'page-field';
+        field.contentEditable = 'true';
+        field.textContent = 'name';
+        field.style.cssText = 'position:fixed;left:0;bottom:0;width:80px;height:20px;z-index:10000';
+        document.body.appendChild(field);
+        // as on the project page, the toolbar is outside the viewer's box
+        document.body.appendChild(document.getElementById('tools-side'));
+        document.getElementById('tools-side').style.cssText = 'position:fixed;left:0;top:0;z-index:10000';
+      });
+      /* eslint-disable no-await-in-loop -- one click after the other */
+      for (const selector of ['#next', '#prev', '#resizable canvas']) {
+        await page.focus('#page-field');
+        await page.click(selector);
+        const before = await page.evaluate(() => AtlasMakerWidget.User.slice);
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction((s) => AtlasMakerWidget.User.slice === s + 1, { timeout: U.shortTimeout }, before);
+      }
+      /* eslint-enable no-await-in-loop */
+    }).timeout(U.longTimeout);
+
     it('sends a chat message when Enter is pressed in the chat input', async function () {
       viewer = await openViewer(browser);
       const { page } = viewer;
