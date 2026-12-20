@@ -6,7 +6,7 @@
 const path = require('path');
 
 /** The cfg.json keys the browser code reads (atlasmaker.js, brainbox.js, index-page.js, project-new-page.js) */
-const PUBLIC_KEYS = ['hostname', 'wshostname', 'secure'];
+const PUBLIC_KEYS = ['hostname', 'wshostname', 'secure', 'shareHostname'];
 
 /** A webpack rule: cfg.json, through view/public-config-loader.js */
 const publicConfigRule = {

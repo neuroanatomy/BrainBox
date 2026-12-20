@@ -884,6 +884,32 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         const before = await state();
         assert.strictEqual(before.chunks, 1);
 
+        // the QR code is of the page that renders this annotation in 3D
+        const qr = await page.evaluate(() => {
+          const doc = document.querySelector('#render3d-frame').contentDocument;
+          doc.getElementById('qr-button').click();
+          const out = {
+            open: doc.getElementById('qr-dialog').open,
+            url: doc.getElementById('qr-url').textContent,
+            image: doc.getElementById('qr-code').src,
+            frame: document.querySelector('#render3d-frame').src,
+            // no headset here: the button that enters AR is not offered
+            arHidden: doc.getElementById('ar-button').hidden
+          };
+          doc.getElementById('qr-dialog').close();
+
+          return out;
+        });
+        assert.isTrue(qr.open);
+        assert.isTrue(qr.arHidden);
+        // the same page, at another host name if cfg.json has a shareHostname
+        // and it says which viewer to follow
+        const pageOf = (url) => new URL(url).pathname + new URL(url).search;
+        assert.strictEqual(pageOf(qr.url).replace(/&follow=[a-f0-9]{16}$/, ''), pageOf(qr.frame));
+        assert.match(qr.url, /&follow=[a-f0-9]{16}$/);
+        assert.include(qr.url, '/mri/render3d?url=');
+        assert.match(qr.image, /^data:image\/gif;base64,/);
+
         // paint a block elsewhere, in the viewer: the surface gets a second piece, not meshed from scratch
         const painted = await page.evaluate((dims) => {
           const me = window.AtlasMakerWidget;

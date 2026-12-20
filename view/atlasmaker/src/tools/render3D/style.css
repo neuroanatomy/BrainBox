@@ -28,7 +28,8 @@ body {
     position:fixed;
     top:var(--nwl-space-3);
     right:var(--nwl-space-3);
-    max-height:calc(100% - 2 * var(--nwl-space-3));
+    /* room left below for the QR code button */
+    max-height:calc(100% - 2 * var(--nwl-space-3) - 3em);
     display:flex;
     flex-direction:column;
     align-items:flex-end;
@@ -99,5 +100,51 @@ body {
 .part button {
     flex:0 0 auto;
     padding:0 var(--nwl-space-2);
+    font-size:var(--nwl-text-sm);
+}
+
+/* the QR code of the address of the rendering */
+#qr-button {
+    position:fixed;
+    right:var(--nwl-space-3);
+    bottom:var(--nwl-space-3);
+}
+#ar-button {
+    position:fixed;
+    left:50%;
+    bottom:var(--nwl-space-3);
+    transform:translateX(-50%);
+}
+#ar-button[hidden] {
+    display:none;
+}
+#ar-button, #qr-button, #qr-dialog button {
+    font:inherit;
+    font-size:var(--nwl-text-base);
+    color:var(--nwl-text);
+    background:var(--nwl-bg-elevated);
+    border:1px solid var(--nwl-border);
+    border-radius:var(--nwl-radius-md);
+    padding:var(--nwl-space-1) var(--nwl-space-3);
+    cursor:pointer;
+}
+#qr-dialog {
+    max-width:20em;
+    color:var(--nwl-text);
+    background:var(--nwl-bg-overlay);
+    border:1px solid var(--nwl-border);
+    border-radius:var(--nwl-radius-md);
+    font-size:var(--nwl-text-base);
+    text-align:center;
+}
+#qr-code {
+    display:block;
+    width:min(100%, 60vh);
+    margin:0 auto;
+    image-rendering:pixelated;
+}
+#qr-url {
+    overflow-wrap:anywhere;
+    color:var(--nwl-text-2);
     font-size:var(--nwl-text-sm);
 }

@@ -72,6 +72,7 @@ const me = {
   hostname: Config.hostname, // string, host url
   wshostname: Config.wshostname, // string, websocket url
   secure: Config.secure, // wss used?
+  shareHostname: Config.shareHostname, // string, optional: the address other devices reach this server at
 
   // icons built into the bundle (data URIs), so they also load when the viewer is embedded on another host
   downloadIcon, // string, download icon for the MRI and atlas links

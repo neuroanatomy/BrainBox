@@ -13,12 +13,14 @@ import geometryModule from '../../shared/geometry.js';
 import showHideModule from '../../shared/showHide.js';
 import viewLinkModule from '../../shared/viewLink.js';
 import sectionPlaneModule from '../../shared/sectionPlane.js';
+import followSenderModule from '../../shared/followSender.js';
 
 // Showing and hiding elements (view/shared)
 const { show, hide } = showHideModule;
 // Measuring, placing and styling elements (view/shared)
 const { cssDimension, offset, setOffset, setStyle } = geometryModule;
 // Where the displayed section sits in the volume (view/shared)
+const { createFollowSender } = followSenderModule;
 const { sectionPlane } = sectionPlaneModule;
 // Links to a plane and slice (view/shared)
 const { linkToView } = viewLinkModule;
@@ -1118,19 +1120,65 @@ export const AtlasMakerInteraction = {
     if(document.getElementById('render3d-frame')) { return; }
     if(!me.isViewerReady()) { return; }
 
-    const params = new URLSearchParams({
-      url: me.User.source,
-      atlas: me.User.atlasFilename
-    });
     const frame = document.createElement('iframe');
     frame.id = 'render3d-frame';
     frame.title = '3D rendering';
-    frame.setAttribute('allow', 'fullscreen');
-    frame.src = me.hostname + '/mri/render3d?' + params.toString();
+    frame.setAttribute('allow', 'fullscreen; xr-spatial-tracking');
+    frame.src = me.getRender3DURL();
     box.appendChild(frame);
     me.render3DLive = true;
     me.container.setAttribute('data-mode', '3d');
   },
+
+  /**
+   * @function getRender3DURL
+   * @desc The address of the page that renders the current annotation in 3D.
+   * @returns {string} It
+   */
+  getRender3DURL: function (hostname = AtlasMakerWidget.hostname) {
+    const me = AtlasMakerWidget;
+    const params = new URLSearchParams({
+      url: me.User.source,
+      atlas: me.User.atlasFilename
+    });
+
+    return hostname + '/mri/render3d?' + params.toString();
+  },
+
+  /**
+   * @function getShareURL
+   * @desc The same page, at the address another device (a headset, a phone) can open: that of
+   *       the QR code. It differs from this viewer's when cfg.json has a shareHostname.
+   * @returns {string} It
+   */
+  getShareURL: function () {
+    const me = AtlasMakerWidget;
+    const atlas = me.User.dirname + me.User.atlasFilename;
+
+    // whoever opens it follows this viewer: its edits, saved or not, and its section
+    if(!me._follower || me._follower.atlas !== atlas) {
+      const id = Array.from(window.crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+      me._follower = {
+        id,
+        atlas,
+        target: createFollowSender({
+          url: me.hostname + '/mri/render3d/follow/' + id,
+          volume: () => new Uint8Array(me.encodeNifti()),
+          onJoin: (target) => {
+            if(me.User.dirname + me.User.atlasFilename !== atlas) { return; }
+            target.setRender3DVolume();
+            target.setRender3DLabels(me.getLabelColors(), me.getLabelNames());
+            target.setRender3DSection(me.getSectionPlane());
+          }
+        })
+      };
+    }
+    me.render3DLive = true;
+
+    return me.getRender3DURL(me.shareHostname || me.hostname) + '&follow=' + me._follower.id;
+  },
+
+  _follower: null, // the channel of the last QR code asked for
 
   /**
    * @function getSectionPlane
@@ -1199,10 +1247,22 @@ export const AtlasMakerInteraction = {
     const me = AtlasMakerWidget;
     const frame = document.getElementById('render3d-frame');
     const popup = me.render3DPopup && !me.render3DPopup.closed ? me.render3DPopup : null;
-    const target = frame ? frame.contentWindow : popup;
-    me.render3DLive = Boolean(target);
+    const local = frame ? frame.contentWindow : popup;
+    me.render3DLive = Boolean(local || me._follower);
+    const follower = me._follower;
+    const remote = follower && follower.target.listening && follower.atlas === me.User.dirname + me.User.atlasFilename ? follower.target : null;
+    const targets = [local, remote].filter(Boolean);
+    if(targets.length < 2) { return targets[0] || null; }
 
-    return target;
+    // both: each is told the same
+    const both = {};
+    ['setRender3DSection', 'setRender3DVoxels', 'setRender3DVolume', 'setRender3DLabels'].forEach((name) => {
+      both[name] = (...args) => targets.forEach((target) => {
+        if(typeof target[name] === 'function') { target[name](...args); }
+      });
+    });
+
+    return both;
   },
 
   /**
@@ -1253,7 +1313,7 @@ export const AtlasMakerInteraction = {
     if(!frame) { return; }
 
     frame.remove();
-    me.render3DLive = Boolean(me.render3DPopup && !me.render3DPopup.closed);
+    me.render3DLive = Boolean((me.render3DPopup && !me.render3DPopup.closed) || me._follower);
     me.container.removeAttribute('data-mode');
     me.resizeWindow();
     me.drawImages();

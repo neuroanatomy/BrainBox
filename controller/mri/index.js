@@ -6,6 +6,7 @@ const uploadController = require('./upload.controller');
 
 const multer = require('multer');
 const { requireRoomForUpload } = require('./disk-space');
+const follow = require('./render3d-follow');
 
 const MriRouter = function() {
 
@@ -16,6 +17,8 @@ const MriRouter = function() {
   router.get('/embed', controller.validator, controller.mriEmbed);
   router.get('/layers', controller.validator, controller.apiMriLayers);
   router.get('/render3d', controller.validator, controller.mriRender3D);
+  router.get('/render3d/follow/:id', follow.listen);
+  router.post('/render3d/follow/:id', follow.publish);
   router.get('/json', controller.validator, authTokenMiddleware, controller.apiMriGet);
   router.post('/json', controller.validatorPost, authTokenMiddleware, controller.apiMriPost);
 

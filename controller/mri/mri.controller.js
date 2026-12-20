@@ -438,7 +438,9 @@ const mriRender3DUnsafe = async function (req, res) {
 
   res.render('mriRender3D', {
     title: json.name || 'BrainBox',
-    path: jsonForScript(json.url + atlas.filename)
+    path: jsonForScript(json.url + atlas.filename),
+    // for the colours and names of the parts, when no viewer is there to tell them
+    labelSet: jsonForScript(atlas.labels ? '/labels/' + encodeURIComponent(atlas.labels) : '')
   });
 };
 

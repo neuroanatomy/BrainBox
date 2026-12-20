@@ -70,6 +70,18 @@ export const createPartsPanel = (onChange) => {
     element: root,
     hidden,
 
+    // the same as its checkboxes and "Show all", for the AR panel
+    toggle: (value) => {
+      if (!hidden.delete(value)) { hidden.add(value); }
+      render();
+      onChange();
+    },
+    showAll: () => {
+      hidden.clear();
+      render();
+      onChange();
+    },
+
     /**
      * @param {object[]} newParts The parts there are, {value, name, color}, in order
      * @returns {void}

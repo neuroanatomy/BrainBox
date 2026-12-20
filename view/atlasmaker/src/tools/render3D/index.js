@@ -9,7 +9,9 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js';
 import contourModule from '../../../../shared/sectionContour.js';
+import { createAR } from './ar.js';
 import { createPartsPanel } from './partsPanel.js';
+import { createQrPanel } from './qrPanel.js';
 import html from './index.html';
 import pako from 'pako';
 import sectionModule from '../../../../shared/sectionPlane.js';
@@ -28,8 +30,18 @@ let sectionDirty = false; // the viewer sent a section, not shown yet
 let renders = 0; // how many times the scene was drawn, for the tests
 let contourMaterial; // its material, which has to know the size of the window
 let htmlMesh;
+let ar; // the mesh in augmented reality
 let world; // the group of everything in volume coordinates, put where the mesh is centered
 const chunkMeshes = new Map(); // 'i,j,k' of a chunk of the surface -> its mesh
+const partGroups = new Map(); // label -> the group of its chunks, which AR can move
+const partGroup = (label) => {
+  if (!partGroups.has(label)) {
+    partGroups.set(label, new THREE.Group());
+    world.add(partGroups.get(label));
+  }
+
+  return partGroups.get(label);
+};
 const level = 1;
 let dot = 0; // dot for "wait" animation
 
@@ -49,6 +61,7 @@ const updatePanelPosition = () => {
 };
 
 const onWindowResize = () => {
+  if (renderer.xr.isPresenting) { return; } // the headset has its own size
   const W = window.innerWidth;
   const H = window.innerHeight;
   renderer.setSize(W, H);
@@ -89,6 +102,12 @@ const materialFor = (label) => {
 
 let labelNames = {}; // value -> name
 let partsPanel = null; // the list of the parts, once there is a scene
+let partsList = []; // those parts: {value, name, color}
+let changeShading; // set by the shading panel
+let toggleSection; // the same
+// The address of this rendering, for its QR code: the viewer's, as the popup it
+// opens has none of its own; without a viewer, this page's
+let shareURL = () => window.location.href;
 
 const setLabelColors = (colors, names) => {
   labelColors = colors || {};
@@ -101,11 +120,12 @@ const setLabelColors = (colors, names) => {
 const refreshParts = () => {
   if (!partsPanel) { return; }
   const labels = [...new Set([...chunkMeshes.values()].map((chunk) => chunk.userData.label))].sort((a, b) => a - b);
-  partsPanel.setParts(labels.map((value) => ({
+  partsList = labels.map((value) => ({
     value,
     name: labelNames[value] || `Label ${value}`,
     color: `rgb(${(labelColors[value] || [255, 0, 0]).join(', ')})`
-  })));
+  }));
+  partsPanel.setParts(partsList);
 };
 
 // The viewer tells the colours and names of the labels, now and when its labelset changes
@@ -232,9 +252,31 @@ window.render3DSectionState = () => {
   };
 };
 
+// Opened by itself (from its QR code), there is no viewer: the page names the labelset
+const loadLabelSet = async () => {
+  // eslint-disable-next-line no-undef
+  if (typeof labelSet !== 'string' || !labelSet || Object.keys(labelColors).length) { return; }
+  try {
+    // eslint-disable-next-line no-undef
+    const res = await fetch(labelSet);
+    if (!res.ok) { throw new Error('HTTP ' + res.status); }
+    const { labels } = await res.json();
+    window.setRender3DLabels(
+      Object.fromEntries(labels.map(({ value, color }) => [value, color])),
+      Object.fromEntries(labels.map(({ value, name }) => [value, name]))
+    );
+  } catch (err) {
+    console.log('render3D: no labelset', err.message);
+  }
+};
+
 const askViewerForSection = () => {
   try {
     const viewer = (window.opener || (window.parent !== window ? window.parent : null) || {}).AtlasMakerWidget;
+    if (viewer && typeof viewer.getShareURL === 'function') {
+      // asked when the QR code is shown: the viewer then starts to send its changes
+      shareURL = () => viewer.getShareURL();
+    }
     if (viewer && typeof viewer.getSectionPlane === 'function') {
       section = viewer.getSectionPlane();
     }
@@ -298,6 +340,8 @@ const createShadingPanel = () => {
     }
   };
 
+  changeShading = setShading;
+  toggleSection = () => { btnSection.click(); };
   Object.keys(buttons).forEach((mode) => { buttons[mode].addEventListener('click', () => { setShading(mode); }); });
   btnSection.addEventListener('click', () => {
     sectionVisible = !sectionVisible;
@@ -319,7 +363,8 @@ const applyVisibility = () => {
 
 // eslint-disable-next-line max-statements
 const createScene = (meshCenter) => {
-  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // see-through in AR
+  renderer.xr.enabled = true;
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setClearColor(0x000000);
   const W = window.innerWidth;
@@ -349,11 +394,37 @@ const createScene = (meshCenter) => {
 
   partsPanel = createPartsPanel(applyVisibility);
   document.body.appendChild(partsPanel.element);
+  document.body.appendChild(createQrPanel(shareURL));
 
   world = new THREE.Group();
   world.position.copy(meshCenter).negate();
-  scene.add(world);
+  // the holder moves and resizes the whole in AR, and does nothing on the desktop
+  const holder = new THREE.Group();
+  holder.add(world);
+  scene.add(holder);
   createSection();
+
+  ar = createAR({
+    renderer,
+    scene,
+    camera,
+    holder,
+    parts: () => [...partGroups.values()],
+    view: {
+      state: () => ({ shading: activeShading, parts: partsList, hidden: partsPanel.hidden, sectionVisible }),
+      toggleSection: () => { toggleSection(); },
+      setShading: (mode) => { changeShading(mode); },
+      togglePart: (value) => { partsPanel.toggle(value); },
+      showAll: () => { partsPanel.showAll(); }
+    },
+    // no panel stuck to the head, and no mouse control, during a session
+    onChange: (presenting) => {
+      htmlMesh.visible = !presenting;
+      trackball.enabled = !presenting;
+      if (!presenting) { onWindowResize(); }
+    }
+  });
+  document.body.appendChild(ar.button);
 
   // HTMLMesh shading panel — attached to camera so it stays fixed on screen
   const panelDom = createShadingPanel();
@@ -454,7 +525,7 @@ const applyChunks = (chunks, all) => {
       const chunk = new THREE.Mesh(geometry, materialFor(label));
       chunk.userData.label = label;
       chunk.visible = !partsPanel.hidden.has(label);
-      world.add(chunk);
+      partGroup(label).add(chunk);
       chunkMeshes.set(key, chunk);
     }
   });
@@ -464,7 +535,7 @@ const applyChunks = (chunks, all) => {
     if (!present.has(key) && (listed.has(key) || all)) {
       const chunk = chunkMeshes.get(key);
       chunk.geometry.dispose();
-      world.remove(chunk);
+      chunk.removeFromParent();
       chunkMeshes.delete(key);
     }
   });
@@ -490,14 +561,15 @@ const firstCenter = (chunks) => {
   return box.getCenter(new THREE.Vector3());
 };
 
-const animate = () => {
-  requestAnimationFrame(animate);
+const animate = (time) => {
   if (sectionDirty) {
     sectionDirty = false;
     updateSection();
   }
-  trackball.update();
-  if (needsRender) {
+  const presenting = renderer.xr.isPresenting;
+  if (presenting) { ar.update(time); } else { trackball.update(); }
+  // in a headset every frame is drawn: the head moves
+  if (needsRender || presenting) {
     needsRender = false;
     renders += 1;
     renderer.render(scene, camera);
@@ -632,15 +704,41 @@ const startRender3D = async () => {
   showError('This annotation could not be loaded.');
 };
 
+// Opened from a QR code: what the viewer that showed it changes and displays, as it goes.
+// Its first message is the whole annotation, which also gives one that was never saved.
+const followViewer = () => {
+  const id = new URLSearchParams(window.location.search).get('follow');
+  if (!id) { return; }
+  const source = new EventSource('/mri/render3d/follow/' + encodeURIComponent(id));
+  source.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === 'volume') {
+      const niigz = Uint8Array.from(atob(message.niigz), (c) => c.charCodeAt(0));
+      if (volume) {
+        window.setRender3DVolume(configureNifti(niigz).data);
+      } else {
+        meshVolume(niigz);
+      }
+    } else if (message.type === 'voxels' && volume) {
+      window.setRender3DVoxels(message.indices, message.values);
+    } else if (message.type === 'section') {
+      window.setRender3DSection(message.plane);
+    } else if (message.type === 'labels') {
+      window.setRender3DLabels(message.colors, message.names);
+    }
+  };
+};
+
 const loadHTML = () => {
   document.body.innerHTML = html;
 };
 
 const init = () => {
   askViewerForSection();
+  loadLabelSet();
   loadHTML();
   startWaitingAnimation();
-  startRender3D();
+  startRender3D().then(followViewer); // after: the saved file is older than what the viewer sends
 };
 
 snw.addEventListener('message', (event) => {
@@ -648,7 +746,7 @@ snw.addEventListener('message', (event) => {
   if (!scene) {
     createScene(firstCenter(chunks));
     document.getElementById('splash').remove();
-    animate();
+    renderer.setAnimationLoop(animate); // the headset's frames, in AR
   }
   applyChunks(chunks, all);
 });
