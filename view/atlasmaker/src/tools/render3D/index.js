@@ -2,8 +2,8 @@
 import 'nwl-components/tokens.css';
 import './style.css';
 import * as THREE from 'three';
+import { createMenus, createSectionTool, createShadingTool, element } from './toolbar.js';
 import { CHUNK_SIZE } from './chunkmesher.js';
-import { HTMLMesh } from 'three/examples/jsm/interactive/HTMLMesh.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -11,7 +11,7 @@ import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls
 import contourModule from '../../../../shared/sectionContour.js';
 import { createAR } from './ar.js';
 import { createPartsPanel } from './partsPanel.js';
-import { createQrPanel } from './qrPanel.js';
+import { createVrTool } from './qrPanel.js';
 import html from './index.html';
 import pako from 'pako';
 import sectionModule from '../../../../shared/sectionPlane.js';
@@ -29,7 +29,6 @@ const requestRender = () => { needsRender = true; };
 let sectionDirty = false; // the viewer sent a section, not shown yet
 let renders = 0; // how many times the scene was drawn, for the tests
 let contourMaterial; // its material, which has to know the size of the window
-let htmlMesh;
 let ar; // the mesh in augmented reality
 let world; // the group of everything in volume coordinates, put where the mesh is centered
 const chunkMeshes = new Map(); // 'i,j,k' of a chunk of the surface -> its mesh
@@ -48,18 +47,6 @@ let dot = 0; // dot for "wait" animation
 import work from 'webworkify-webpack';
 const snw = work(require.resolve('./surfacenets.worker.js'));
 
-const updatePanelPosition = () => {
-  if (!htmlMesh || !camera) {
-
-    return;
-  }
-  const vFov = camera.fov * Math.PI / 180;
-  const dist = 1;
-  const halfH = Math.tan(vFov / 2) * dist;
-  const halfW = halfH * camera.aspect;
-  htmlMesh.position.set(-halfW + 0.18, halfH - 0.12, -dist);
-};
-
 const onWindowResize = () => {
   if (renderer.xr.isPresenting) { return; } // the headset has its own size
   const W = window.innerWidth;
@@ -67,7 +54,6 @@ const onWindowResize = () => {
   renderer.setSize(W, H);
   camera.aspect = W / H;
   camera.updateProjectionMatrix();
-  updatePanelPosition();
   if (contourMaterial) { contourMaterial.resolution.set(W, H); }
   requestRender();
 };
@@ -79,7 +65,7 @@ const materials = {
   flat: new THREE.MeshPhongMaterial({ color: 0xdddddd, flatShading: true, ...offset })
 };
 
-let activeShading = 'labels';
+let activeShading = 'normal';
 
 // Each label has its own mesh, in the colour of the label (from the viewer's labelset).
 // A label the labelset does not have is red, as in the viewer.
@@ -103,8 +89,8 @@ const materialFor = (label) => {
 let labelNames = {}; // value -> name
 let partsPanel = null; // the list of the parts, once there is a scene
 let partsList = []; // those parts: {value, name, color}
-let changeShading; // set by the shading panel
-let toggleSection; // the same
+let shadingTool; // the buttons of the toolbar, once there is a scene
+let sectionTool;
 // The address of this rendering, for its QR code: the viewer's, as the popup it
 // opens has none of its own; without a viewer, this page's
 let shareURL = () => window.location.href;
@@ -139,7 +125,7 @@ window.setRender3DLabels = (colors, names) => {
 const SECTION_COLOR = 0x999999;
 let volume = null; // { dim, pixdim } of the volume being meshed
 let section = null; // { view, axis, voxel }, from the viewer
-let sectionVisible = true;
+let sectionVisible = false; // until asked for
 let sectionSlab;
 let contourLine; // where the slab meets the surface
 let contourSegments = 0;
@@ -240,7 +226,7 @@ window.render3DSectionState = () => {
     visible: Boolean(sectionSlab && sectionSlab.visible),
     chunks: chunkMeshes.size,
     renders,
-    labels: [...chunkMeshes.values()].reduce((out, chunk) => ({ ...out, [chunk.userData.label]: chunk.material.color.getHex() }), {}),
+    labels: [...chunkMeshes.values()].reduce((out, chunk) => ({ ...out, [chunk.userData.label]: chunk.material.color ? chunk.material.color.getHex() : null }), {}),
     shading: activeShading,
     hidden: partsPanel ? [...partsPanel.hidden].sort((a, b) => a - b) : [],
     visibleLabels: [...new Set([...chunkMeshes.values()].filter((chunk) => chunk.visible).map((chunk) => chunk.userData.label))].sort((a, b) => a - b),
@@ -288,77 +274,34 @@ const askViewerForSection = () => {
   }
 };
 
-// eslint-disable-next-line max-statements
-const createShadingPanel = () => {
-  // Scale CSS dimensions by devicePixelRatio so the HTMLMesh canvas texture
-  // has enough pixels for retina displays. The HTMLMesh scale is reduced to
-  // compensate, keeping the apparent size the same.
-  const dpr = window.devicePixelRatio || 1;
-  const panel = document.createElement('div');
-  panel.style.cssText = `width:${200 * dpr}px; padding:${16 * dpr}px; background:rgba(30,30,30,0.9); border-radius:${8 * dpr}px; font-family:Helvetica,Arial,sans-serif; font-size:${14 * dpr}px; color:#fff;`;
-
-  const title = document.createElement('div');
-  title.textContent = 'Shading';
-  title.style.cssText = `margin-bottom:${12 * dpr}px; font-weight:bold; font-size:${16 * dpr}px; text-align:center;`;
-  panel.appendChild(title);
-
-  const btnStyle = `display:block; width:100%; padding:${8 * dpr}px 0; margin-bottom:${8 * dpr}px; border:${dpr}px solid #666; border-radius:${4 * dpr}px; font-size:${14 * dpr}px; cursor:pointer; text-align:center; `;
-  const activeStyle = 'background:#4a9eff; color:#fff; border-color:#4a9eff;';
-  const inactiveStyle = 'background:#333; color:#ccc; border-color:#666;';
-
-  const buttons = {};
-  [['labels', 'Labels'], ['normal', 'Normal'], ['flat', 'Flat']].forEach(([mode, text]) => {
-    buttons[mode] = document.createElement('button');
-    buttons[mode].textContent = text;
-    buttons[mode].style.cssText = btnStyle + (mode === activeShading ? activeStyle : inactiveStyle);
-    panel.appendChild(buttons[mode]);
+const setShading = (mode) => {
+  activeShading = mode;
+  chunkMeshes.forEach((chunk) => {
+    chunk.material = materialFor(chunk.userData.label);
+    chunk.material.needsUpdate = true;
   });
+  shadingTool.set(mode);
+  requestRender();
+};
 
-  const btnSection = document.createElement('button');
-  btnSection.textContent = 'Section plane';
-  btnSection.style.cssText = btnStyle + activeStyle + `margin-top:${12 * dpr}px;`;
-  panel.appendChild(btnSection);
-
-  const setShading = (mode) => {
-    if (!world) {
-
-      return;
-    }
-    activeShading = mode;
-    requestRender();
-    chunkMeshes.forEach((chunk) => {
-      chunk.material = materialFor(chunk.userData.label);
-      chunk.material.needsUpdate = true;
-    });
-    Object.entries(buttons).forEach(([name, button]) => {
-      button.style.cssText = btnStyle + (name === mode ? activeStyle : inactiveStyle);
-    });
-
-    // refresh the HTMLMesh texture
-    if (htmlMesh) {
-      htmlMesh.material.map.update();
-    }
-  };
-
-  changeShading = setShading;
-  toggleSection = () => { btnSection.click(); };
-  Object.keys(buttons).forEach((mode) => { buttons[mode].addEventListener('click', () => { setShading(mode); }); });
-  btnSection.addEventListener('click', () => {
-    sectionVisible = !sectionVisible;
-    btnSection.style.cssText = btnStyle + (sectionVisible ? activeStyle : inactiveStyle) + `margin-top:${12 * dpr}px;`;
-    updateSection();
-    if (htmlMesh) { htmlMesh.material.map.update(); }
-  });
-
-  document.body.appendChild(panel);
-
-  return panel;
+const showSection = (show) => {
+  sectionVisible = show;
+  updateSection();
 };
 
 // the parts hidden in the list are not shown, and have no contour
 const applyVisibility = () => {
   chunkMeshes.forEach((chunk) => { chunk.visible = !partsPanel.hidden.has(chunk.userData.label); });
   updateSection();
+};
+
+const createToolbar = () => {
+  const menus = createMenus();
+  shadingTool = createShadingTool({ menus, shading: activeShading, onChange: setShading });
+  partsPanel = createPartsPanel(menus, applyVisibility);
+  sectionTool = createSectionTool(sectionVisible, showSection);
+  const vrTool = createVrTool({ menus, getURL: shareURL, ar });
+  document.body.appendChild(element('div', { id: 'toolbar' }, [shadingTool.element, partsPanel.element, sectionTool.element, vrTool]));
 };
 
 // eslint-disable-next-line max-statements
@@ -392,10 +335,6 @@ const createScene = (meshCenter) => {
 
   window.addEventListener('resize', onWindowResize, false);
 
-  partsPanel = createPartsPanel(applyVisibility);
-  document.body.appendChild(partsPanel.element);
-  document.body.appendChild(createQrPanel(shareURL));
-
   world = new THREE.Group();
   world.position.copy(meshCenter).negate();
   // the holder moves and resizes the whole in AR, and does nothing on the desktop
@@ -412,90 +351,18 @@ const createScene = (meshCenter) => {
     parts: () => [...partGroups.values()],
     view: {
       state: () => ({ shading: activeShading, parts: partsList, hidden: partsPanel.hidden, sectionVisible }),
-      toggleSection: () => { toggleSection(); },
-      setShading: (mode) => { changeShading(mode); },
+      toggleSection: () => { sectionTool.click(); },
+      setShading,
       togglePart: (value) => { partsPanel.toggle(value); },
       showAll: () => { partsPanel.showAll(); }
     },
-    // no panel stuck to the head, and no mouse control, during a session
+    // no mouse control during a session
     onChange: (presenting) => {
-      htmlMesh.visible = !presenting;
       trackball.enabled = !presenting;
       if (!presenting) { onWindowResize(); }
     }
   });
-  document.body.appendChild(ar.button);
-
-  // HTMLMesh shading panel — attached to camera so it stays fixed on screen
-  const panelDom = createShadingPanel();
-  htmlMesh = new HTMLMesh(panelDom);
-  // position in camera-local coordinates: top-left corner, just in front of near plane
-  const vFov = camera.fov * Math.PI / 180;
-  const dist = 1; // distance from camera
-  const halfH = Math.tan(vFov / 2) * dist;
-  const halfW = halfH * camera.aspect;
-  const dpr = window.devicePixelRatio || 1;
-  htmlMesh.scale.setScalar(1.5 / dpr);
-  htmlMesh.position.set(-halfW + 0.18, halfH - 0.12, -dist);
-  camera.add(htmlMesh);
-
-  // Custom pointer handler: only intercept events that hit the panel,
-  // let everything else through to TrackballControls.
-  // Use stopImmediatePropagation so same-element listeners (TrackballControls)
-  // don't fire. Track whether pointer is on the panel to also block moves/ups.
-  const raycaster = new THREE.Raycaster();
-  const pointer = new THREE.Vector2();
-  let pointerOnPanel = false;
-
-  const hitTestPanel = (event) => {
-    const rect = renderer.domElement.getBoundingClientRect();
-    pointer.x = (event.clientX - rect.left) / rect.width * 2 - 1;
-    pointer.y = -(event.clientY - rect.top) / rect.height * 2 + 1;
-    raycaster.setFromCamera(pointer, camera);
-    const intersects = raycaster.intersectObject(htmlMesh, false);
-    if (intersects.length > 0) {
-      requestRender();
-      const [{uv}] = intersects;
-      htmlMesh.dispatchEvent({ type: event.type, data: new THREE.Vector2(uv.x, 1 - uv.y) });
-
-      return true;
-    }
-
-    return false;
-  };
-
-  const onPointerDown = (event) => {
-    if (hitTestPanel(event)) {
-      pointerOnPanel = true;
-      event.stopImmediatePropagation();
-    }
-  };
-
-  const onPointerMove = (event) => {
-    if (pointerOnPanel) {
-      hitTestPanel(event);
-      event.stopImmediatePropagation();
-    }
-  };
-
-  const onPointerUp = (event) => {
-    if (pointerOnPanel) {
-      hitTestPanel(event);
-      pointerOnPanel = false;
-      event.stopImmediatePropagation();
-    }
-  };
-
-  const onClick = (event) => {
-    if (hitTestPanel(event)) {
-      event.stopImmediatePropagation();
-    }
-  };
-
-  renderer.domElement.addEventListener('pointerdown', onPointerDown, true);
-  renderer.domElement.addEventListener('pointermove', onPointerMove, true);
-  renderer.domElement.addEventListener('pointerup', onPointerUp, true);
-  renderer.domElement.addEventListener('click', onClick, true);
+  createToolbar();
 
   console.log('mesh done.');
 };

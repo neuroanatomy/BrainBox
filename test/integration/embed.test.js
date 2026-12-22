@@ -719,8 +719,12 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
           const frame = document.querySelector('#render3d-frame');
           const state = frame && frame.contentWindow.render3DSectionState && frame.contentWindow.render3DSectionState();
 
-          return Boolean(state && state.visible);
+          return Boolean(state && state.chunks > 0);
         }, { timeout: U.longTimeout });
+        const off = await frameState();
+        assert.isFalse(off.visible, 'the section is off until asked for');
+        assert.strictEqual(off.contourSegments, 0);
+        await page.evaluate(() => document.querySelector('#render3d-frame').contentDocument.getElementById('section-toggle').click());
 
         const first = await frameState();
         const expected = await page.evaluate(() => window.AtlasMakerWidget.getSectionPlane());
@@ -792,6 +796,12 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         }, { timeout: U.longTimeout });
         const hex = ([r, g, b]) => (r << 16) + (g << 8) + b;
         const frameState = () => page.evaluate(() => document.querySelector('#render3d-frame').contentWindow.render3DSectionState());
+        assert.strictEqual((await frameState()).shading, 'normal');
+        await page.evaluate(() => {
+          const doc = document.querySelector('#render3d-frame').contentDocument;
+          doc.getElementById('shading-toggle').click();
+          doc.querySelector('#shading-menu [data-shading="labels"]').click();
+        });
         const first = await frameState();
         assert.strictEqual(first.shading, 'labels');
         assert.deepStrictEqual(Object.keys(first.labels).sort(), ['1', '2', '200']);
@@ -836,6 +846,15 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         // show them all
         await inFrame((doc) => doc.querySelector('#parts-all').click());
         assert.deepStrictEqual(await visible(), [1, 2, 200]);
+        // hide them all
+        await inFrame((doc) => doc.querySelector('#parts-none').click());
+        assert.deepStrictEqual(await visible(), []);
+        await inFrame((doc) => doc.querySelector('#parts-all').click());
+        // one menu at a time, and Escape closes it
+        await inFrame((doc) => doc.querySelector('#shading-toggle').click());
+        assert.deepStrictEqual(await inFrame((doc) => ['#parts-list', '#shading-menu'].map((id) => doc.querySelector(id).getClientRects().length > 0)), [false, true]);
+        await inFrame((doc) => doc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+        assert.strictEqual(await inFrame((doc) => doc.querySelector('#shading-menu').getClientRects().length), 0, 'the menu is gone from view');
         // a part hidden stays hidden when its mesh changes: paint in the viewer
         await inFrame((doc) => doc.querySelector('.part input[data-label="1"]').click());
         await page.evaluate((dims) => {
@@ -887,21 +906,19 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         // the QR code is of the page that renders this annotation in 3D
         const qr = await page.evaluate(() => {
           const doc = document.querySelector('#render3d-frame').contentDocument;
-          doc.getElementById('qr-button').click();
+          doc.getElementById('vr-button').click();
           const out = {
             open: doc.getElementById('qr-dialog').open,
             url: doc.getElementById('qr-url').textContent,
             image: doc.getElementById('qr-code').src,
-            frame: document.querySelector('#render3d-frame').src,
-            // no headset here: the button that enters AR is not offered
-            arHidden: doc.getElementById('ar-button').hidden
+            frame: document.querySelector('#render3d-frame').src
           };
           doc.getElementById('qr-dialog').close();
 
           return out;
         });
+        // no headset here: the VR button shows the QR code
         assert.isTrue(qr.open);
-        assert.isTrue(qr.arHidden);
         // the same page, at another host name if cfg.json has a shareHostname
         // and it says which viewer to follow
         const pageOf = (url) => new URL(url).pathname + new URL(url).search;

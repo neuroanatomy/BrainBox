@@ -23,55 +23,104 @@ body {
     background-color:var(--nwl-white);
 }
 
-/* the list of the parts (labels) of the mesh */
-#parts {
+/* the column of buttons, top left, and what they open beside them */
+#toolbar {
     position:fixed;
     top:var(--nwl-space-3);
-    right:var(--nwl-space-3);
-    /* room left below for the QR code button */
-    max-height:calc(100% - 2 * var(--nwl-space-3) - 3em);
+    left:var(--nwl-space-2);
     display:flex;
     flex-direction:column;
-    align-items:flex-end;
+    gap:5px;
     font-size:var(--nwl-text-base);
     text-align:left;
 }
-#parts button {
+.tool {
+    position:relative;
+}
+#toolbar button {
     font:inherit;
     color:var(--nwl-text);
-    background:var(--nwl-bg-elevated);
-    border:1px solid var(--nwl-border);
+    border:0;
     border-radius:var(--nwl-radius-md);
-    padding:var(--nwl-space-1) var(--nwl-space-3);
+    background:var(--nwl-bg-pressed);
+    padding:var(--nwl-space-1) var(--nwl-space-2);
     cursor:pointer;
 }
-#parts button:hover {
-    opacity:0.8;
+#toolbar button:hover {
+    filter:brightness(1.25);
+}
+#toolbar .tool-button {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:3px;
+    width:36px;
+    height:32px;
+    padding:0;
+    background:var(--nwl-bg-surface);
+    border:1px solid var(--nwl-border-subtle);
+}
+#toolbar .tool-button[aria-expanded="true"], #toolbar .tool-button[aria-pressed="true"] {
+    background:var(--nwl-bg-pressed);
+}
+.icon, .chevron {
+    display:flex;
+}
+.menu {
+    position:absolute;
+    top:0;
+    left:calc(100% + var(--nwl-space-3));
+    background:var(--nwl-bg-surface);
+    border:1px solid var(--nwl-border-subtle);
+    border-radius:var(--nwl-radius-md);
+    white-space:nowrap;
+}
+/* over the display of a menu, such as the flex of the shadings */
+#toolbar .menu[hidden] {
+    display:none;
+}
+#shading-menu {
+    display:flex;
+    gap:var(--nwl-space-1);
+    height:32px;
+    padding:2px;
+    box-sizing:content-box;
+}
+#toolbar #shading-menu button {
+    display:flex;
+    align-items:center;
+    gap:var(--nwl-space-1);
+    min-width:72px;
+    background:transparent;
+}
+#toolbar #shading-menu button[aria-pressed="true"] {
+    background:var(--nwl-bg-pressed);
 }
 #parts-list {
-    margin-top:var(--nwl-space-2);
-    min-width:16em;
+    width:240px;
+    box-sizing:border-box;
+    /* to the bottom of the window: the button is the second of the column */
+    max-height:calc(100vh - var(--nwl-space-3) - 37px - var(--nwl-space-3));
     overflow-y:auto;
-    padding:var(--nwl-space-2);
-    background:var(--nwl-bg-overlay);
-    border:1px solid var(--nwl-border);
-    border-radius:var(--nwl-radius-md);
+    padding:var(--nwl-space-2) var(--nwl-space-3);
 }
-#parts-list[hidden] {
-    display:none;
+#ar-error {
+    padding:var(--nwl-space-1) var(--nwl-space-2);
 }
 #parts-list .parts-actions {
     display:flex;
-    justify-content:space-between;
     align-items:center;
-    margin-bottom:var(--nwl-space-2);
-    color:var(--nwl-text-2);
+    gap:var(--nwl-space-2);
+    margin-bottom:var(--nwl-space-3);
+}
+#parts-list .parts-actions span {
+    flex:1 1 auto;
 }
 .part {
     display:flex;
     align-items:center;
     gap:var(--nwl-space-2);
-    padding:var(--nwl-space-1) 0;
+    padding:1px 0;
 }
 .part label {
     flex:1 1 auto;
@@ -86,7 +135,6 @@ body {
     width:0.9em;
     height:0.9em;
     border-radius:var(--nwl-radius-sm);
-    border:1px solid var(--nwl-border-strong);
 }
 .part-name {
     overflow:hidden;
@@ -95,44 +143,32 @@ body {
 }
 .part.is-hidden .part-name {
     color:var(--nwl-text-3);
-    text-decoration:line-through;
 }
-.part button {
+/* a ring, with a dot when the part is shown */
+.part input {
+    appearance:none;
     flex:0 0 auto;
-    padding:0 var(--nwl-space-2);
-    font-size:var(--nwl-text-sm);
-}
-
-/* the QR code of the address of the rendering */
-#qr-button {
-    position:fixed;
-    right:var(--nwl-space-3);
-    bottom:var(--nwl-space-3);
-}
-#ar-button {
-    position:fixed;
-    left:50%;
-    bottom:var(--nwl-space-3);
-    transform:translateX(-50%);
-}
-#ar-button[hidden] {
-    display:none;
-}
-#ar-button, #qr-button, #qr-dialog button {
-    font:inherit;
-    font-size:var(--nwl-text-base);
-    color:var(--nwl-text);
-    background:var(--nwl-bg-elevated);
-    border:1px solid var(--nwl-border);
-    border-radius:var(--nwl-radius-md);
-    padding:var(--nwl-space-1) var(--nwl-space-3);
+    width:12px;
+    height:12px;
+    margin:0;
+    border:1px solid var(--nwl-white);
+    border-radius:var(--nwl-radius-round);
     cursor:pointer;
 }
+.part input:checked {
+    background:radial-gradient(circle, var(--nwl-white) 3px, transparent 3.5px);
+}
+#toolbar .part button {
+    flex:0 0 auto;
+    padding:0 var(--nwl-space-2);
+    line-height:20px;
+}
+
 #qr-dialog {
     max-width:20em;
     color:var(--nwl-text);
-    background:var(--nwl-bg-overlay);
-    border:1px solid var(--nwl-border);
+    background:var(--nwl-bg-canvas);
+    border:1px solid var(--nwl-border-subtle);
     border-radius:var(--nwl-radius-md);
     font-size:var(--nwl-text-base);
     text-align:center;

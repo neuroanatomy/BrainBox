@@ -1,6 +1,5 @@
 /* eslint-disable max-lines */
-// The mesh in augmented reality (WebXR), in a headset that offers it: a button, and,
-// in the session, the mesh in front of the user. As in model-browser: a grip (or the
+// The mesh in augmented reality (WebXR), in a headset that offers it: in the session, the mesh in front of the user. As in model-browser: a grip (or the
 // trigger, or a pinch) holds it, two grips resize and turn it, the right stick
 // pushes, pulls and turns it, and a panel on the left hand has the shading and the
 // parts, which can also be moved one by one. Nothing is changed or saved.
@@ -39,15 +38,14 @@ const createRay = () => {
  * @param {function} o.parts The group of each part of the mesh
  * @param {object} o.view What the panel shows and changes, see arPanel.js
  * @param {function} o.onChange Called with true when a session starts, false when it ends
- * @returns {{button: HTMLButtonElement, update: function}} The button, hidden until AR is known to be available, and what to call at each frame
+ * @returns {{supported: function, enter: function, update: function}} Whether AR is known to be available, how to start a session, and what to call at each frame
  */
 // eslint-disable-next-line max-statements
 export const createAR = ({ renderer, scene, camera, holder, parts, view, onChange }) => {
-  const button = document.createElement('button');
-  Object.assign(button, { id: 'ar-button', type: 'button', textContent: 'Enter AR', hidden: true });
+  let supported = false;
   if (navigator.xr) {
     navigator.xr.isSessionSupported('immersive-ar')
-      .then((supported) => { button.hidden = !supported; })
+      .then((yes) => { supported = yes; })
       .catch((err) => { console.log('render3D: no AR', err.message); });
   }
 
@@ -310,12 +308,5 @@ export const createAR = ({ renderer, scene, camera, holder, parts, view, onChang
     });
   };
 
-  button.addEventListener('click', () => {
-    enter().catch((err) => {
-      console.log('render3D: AR did not start', err.message);
-      button.textContent = 'AR did not start';
-    });
-  });
-
-  return { button, update };
+  return { supported: () => supported, enter, update };
 };
