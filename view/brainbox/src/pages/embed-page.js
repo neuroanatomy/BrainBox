@@ -2,6 +2,7 @@
 import 'nwl-components/tokens.css';
 import '../style/ui.css';
 import '../../../atlasmaker/src/css/embed-layout.css';
+import '../style/no-selection.css';
 
 import { desiredEmbedHeight, positiveIntParam } from 'nwl-components/embed';
 import embedAnnotation from '../../../shared/embedAnnotation.js';

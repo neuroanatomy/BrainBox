@@ -1,0 +1,17 @@
+/* The viewer pages: nothing can be selected but the chat, the script console and the
+   editable fields. On a touch screen (iPad), a long press or a double tap otherwise selects
+   parts of the interface, which is hard to undo and gets in the way of drawing. */
+body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+#logChat, #logChat *,
+#logScript, #logScript *,
+input, textarea,
+[contenteditable]:not([contenteditable="false"]),
+[contenteditable]:not([contenteditable="false"]) * {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+}

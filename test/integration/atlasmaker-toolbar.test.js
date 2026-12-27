@@ -386,4 +386,25 @@ describe('TESTING THE VIEWER\'S TOOLBAR AND PAGE STATE', function () {
     await page.hover('#color');
     assert.match(await look('#color'), / 0\.5$/u);
   }).timeout(U.longTimeout);
+
+  it('lets only the chat, the script console and editable fields be selected', async function () {
+    const { page } = viewer;
+    const userSelect = await page.evaluate(() => {
+      const of = (el) => getComputedStyle(el).userSelect;
+      const all = (sel) => [...new Set([...document.querySelectorAll(sel)].map(of))];
+      const log = document.querySelector('#logChat .text');
+      log.insertAdjacentHTML('beforeend', '<b>name</b>');
+
+      return {
+        page: of(document.body),
+        viewer: of(document.getElementById('atlasmaker')),
+        chat: all('#logChat, #logChat *'),
+        console: all('#logScript, #logScript textarea, #logScript pre'),
+        fields: all('input[type="text"], textarea, [contenteditable="true"]')
+      };
+    });
+    assert.deepEqual(userSelect, { page: 'none', viewer: 'none', chat: ['text'], console: ['text'], fields: ['text'] });
+  }).timeout(U.longTimeout);
+
 });
+

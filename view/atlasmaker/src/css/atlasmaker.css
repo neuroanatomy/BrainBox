@@ -132,11 +132,6 @@
     display: block;
 }
 
-#logChat {
-    -webkit-user-select:all;
-    -moz-user-select:all;
-    user-select:all;
-}
 #headerBlock {
     margin-bottom:5px;
 }
