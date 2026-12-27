@@ -1351,6 +1351,50 @@ export const AtlasMakerInteraction = {
      */
   upload: function () {
     const me = AtlasMakerWidget;
+    me._chooseVolume(function (data) {
+      // copy uploaded data to atlas data
+      let i;
+      for(i = 0; i<me.atlas.data.length; i++) { me.atlas.data[i] = data[i]; }
+      me.markAllVoxels();
+
+      // send uploaded data to server (compressed)
+      me.sendAtlasDataMessage(data);
+
+      // redraw images
+      me.drawImages();
+    });
+  },
+
+  /**
+     * @function uploadAdd
+     * @desc Like upload, but only the voxels that are not zero in the uploaded
+     *       volume change the annotation
+     * @returns {void}
+     */
+  uploadAdd: function () {
+    const me = AtlasMakerWidget;
+    me._chooseVolume(function (data) {
+      let i;
+      for(i = 0; i<me.atlas.data.length; i++) {
+        if(data[i] !== 0) { me.atlas.data[i] = data[i]; }
+      }
+      me.markAllVoxels();
+
+      // the server replaces its annotation: send it the merged one
+      me.sendAtlasDataMessage(me.atlas.data);
+
+      me.drawImages();
+    });
+  },
+
+  /**
+     * @function _chooseVolume
+     * @desc Ask for a NIfTI file of the same dimensions as the brain
+     * @param {Function} onData Receives the voxel data of the chosen file
+     * @returns {void}
+     */
+  _chooseVolume: function (onData) {
+    const me = AtlasMakerWidget;
     const input = document.createElement('input');
     hide(input);
     document.body.appendChild(input);
@@ -1377,16 +1421,7 @@ export const AtlasMakerInteraction = {
           return;
         }
 
-        // copy uploaded data to atlas data
-        let i;
-        for(i = 0; i<me.atlas.data.length; i++) { me.atlas.data[i] = mri.data[i]; }
-        me.markAllVoxels();
-
-        // send uploaded data to server (compressed)
-        me.sendAtlasDataMessage(mri.data);
-
-        // redraw images
-        me.drawImages();
+        onData(mri.data);
       };
       reader.readAsArrayBuffer(name);
       input.remove();

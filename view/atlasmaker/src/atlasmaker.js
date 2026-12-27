@@ -572,6 +572,7 @@ const me = {
     me.push(document.getElementById('3drender'), me.render3D);
     me.push(document.getElementById('link'), me.link);
     me.push(document.getElementById('upload'), me.upload);
+    me.push(document.getElementById('upload-add'), me.uploadAdd);
     me.push(document.getElementById('download'), me.download);
     me.push(document.getElementById('color'), me.color);
     me.push(document.getElementById('undo'), me.sendUndoMessage);
