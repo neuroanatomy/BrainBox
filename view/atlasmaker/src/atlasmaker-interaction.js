@@ -351,10 +351,20 @@ export const AtlasMakerInteraction = {
      */
   changePenColor: function (index) {
     const me = AtlasMakerWidget;
-    const c = me.ontology.labels[index].color;
+    me.changePenValue(me.ontology.labels[index].value);
+  },
+
+  /**
+     * @function changePenValue
+     * @param {number} value Value to paint with, whether or not the labelset has a label for it
+     * @returns {void}
+     */
+  changePenValue: function (value) {
+    const me = AtlasMakerWidget;
+    const c = me.ontologyValueToColor(value);
     const colorButton = document.getElementById('color');
     if(colorButton) { colorButton.style.backgroundColor = 'rgb(' + c[0] + ', ' + c[1] + ', ' + c[2] + ')'; }
-    me.User.penValue = me.ontology.labels[index].value;
+    me.User.penValue = value;
     me.sendUserDataMessage(JSON.stringify({ 'penValue':me.User.penValue }));
   },
 
@@ -627,10 +637,22 @@ export const AtlasMakerInteraction = {
     if(typeof i !== 'undefined') {
       c = me.ontology.labels[i].color;
     } else if(val) {
-      c = [255, 0, 0]; // unavailable labels are set to pure red
+      // unavailable labels are pure red, until the eyedropper gives them a colour
+      c = (me.unlabelledColors && me.unlabelledColors[val]) || [255, 0, 0];
     }
 
     return c;
+  },
+
+  /**
+     * @function randomColor
+     * @returns {array} Red, green and blue of a random saturated colour
+     */
+  randomColor: function () {
+    const c = [255, Math.floor(Math.random() * 256), 0];
+    const shift = Math.floor(Math.random() * 3);
+
+    return [...c.slice(shift), ...c.slice(0, shift)];
   },
   _voxelCoord2ScreenCoord: function (position) {
     const me = AtlasMakerWidget;
@@ -1199,7 +1221,7 @@ export const AtlasMakerInteraction = {
    */
   getLabelColors: function () {
     const me = AtlasMakerWidget;
-    const colors = {};
+    const colors = { ...me.unlabelledColors };
     if(me.ontology && Array.isArray(me.ontology.labels)) {
       me.ontology.labels.forEach((label) => { colors[label.value] = label.color; });
     }
@@ -1598,9 +1620,17 @@ export const AtlasMakerInteraction = {
     const value = me.eyedrop( x, y, me.User );
     if (value) {
       const index = me.ontology.valueToIndex[value];
-      const selRegionName = me.ontology.labels[index].name;
-      me.info.region = selRegionName;
-      me.changePenColor( index );
+      const unlabelled = typeof index === 'undefined';
+      me.info.region = unlabelled ? `${value} (not in labelset)` : me.ontology.labels[index].name;
+      if (unlabelled) {
+        // a new colour at each pick, to tell these voxels from the other red ones
+        me.unlabelledColors = { ...me.unlabelledColors, [value]: me.randomColor() };
+      }
+      me.changePenValue( value );
+      if (unlabelled) {
+        me.drawImages();
+        me.sendLabelsToRender3D();
+      }
     }
   },
   _eyedropToolUp: function () {
