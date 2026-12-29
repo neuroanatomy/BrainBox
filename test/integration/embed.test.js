@@ -807,7 +807,7 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         assert.deepStrictEqual(Object.keys(first.labels).sort(), ['1', '2', '200']);
         const colors = await page.evaluate(() => window.AtlasMakerWidget.getLabelColors());
         assert.strictEqual(first.labels[1], hex(colors[1] || [255, 0, 0]), 'label 1 has its colour in the labelset');
-        assert.strictEqual(first.labels[200], hex([255, 0, 0]), 'a label the labelset does not have is red');
+        assert.strictEqual(first.labels[200], hex(colors[200]), 'a label the labelset does not have has the colour of the viewer');
 
         // a labelset of the viewer with colours for the labels reaches the rendering
         await page.evaluate(() => window.AtlasMakerWidget.configureOntology({
@@ -818,7 +818,7 @@ describe('TESTING THE EMBEDDABLE VIEWER', function () {
         const after = await frameState();
         assert.strictEqual(after.labels[1], hex([10, 20, 30]));
         assert.strictEqual(after.labels[2], hex([200, 100, 50]));
-        assert.strictEqual(after.labels[200], hex([255, 0, 0]));
+        assert.strictEqual(after.labels[200], hex(await page.evaluate(() => window.AtlasMakerWidget.ontologyValueToColor(200))));
 
         // the list of the parts: closed until its button is clicked, one row per label, with its name
         const inFrame = (fn, ...args) => page.evaluate((src, rest) => {

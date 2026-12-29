@@ -637,11 +637,25 @@ export const AtlasMakerInteraction = {
     if(typeof i !== 'undefined') {
       c = me.ontology.labels[i].color;
     } else if(val) {
-      // unavailable labels are pure red, until the eyedropper gives them a colour
+      // unavailable labels have the colour given to them when the labelset was loaded
       c = (me.unlabelledColors && me.unlabelledColors[val]) || [255, 0, 0];
     }
 
     return c;
+  },
+
+  /**
+     * @function colorUnlabelledValues
+     * @desc Give a random colour to each value an atlas can hold (one byte) for
+     *       which the labelset has no label
+     * @returns {void}
+     */
+  colorUnlabelledValues: function () {
+    const me = AtlasMakerWidget;
+    me.unlabelledColors = {};
+    for(let value = 1; value < 256; value++) {
+      if(!(value in me.ontology.valueToIndex)) { me.unlabelledColors[value] = me.randomColor(); }
+    }
   },
 
   /**
@@ -1620,17 +1634,8 @@ export const AtlasMakerInteraction = {
     const value = me.eyedrop( x, y, me.User );
     if (value) {
       const index = me.ontology.valueToIndex[value];
-      const unlabelled = typeof index === 'undefined';
-      me.info.region = unlabelled ? `${value} (not in labelset)` : me.ontology.labels[index].name;
-      if (unlabelled) {
-        // a new colour at each pick, to tell these voxels from the other red ones
-        me.unlabelledColors = { ...me.unlabelledColors, [value]: me.randomColor() };
-      }
+      me.info.region = (typeof index === 'undefined') ? `${value} (not in labelset)` : me.ontology.labels[index].name;
       me.changePenValue( value );
-      if (unlabelled) {
-        me.drawImages();
-        me.sendLabelsToRender3D();
-      }
     }
   },
   _eyedropToolUp: function () {

@@ -68,7 +68,8 @@ const materials = {
 let activeShading = 'normal';
 
 // Each label has its own mesh, in the colour of the label (from the viewer's labelset).
-// A label the labelset does not have is red, as in the viewer.
+// The viewer also gives colours to the values the labelset does not have; a value
+// without a colour (the page opened by itself) is red.
 let labelColors = {}; // value -> [r, g, b]
 const labelMaterials = new Map(); // value -> material
 // the colours of the labelset are sRGB, as on the slices

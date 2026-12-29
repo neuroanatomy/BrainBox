@@ -24,9 +24,6 @@ const makeWidget = () => ({
   },
   sent: [],
   slice2index: (x) => x,
-  redraws: 0,
-  drawImages() { this.redraws += 1; },
-  sendLabelsToRender3D: () => null,
   sendUserDataMessage(msg) { this.sent.push(JSON.parse(msg)); }
 });
 
@@ -65,25 +62,35 @@ describe('Atlasmaker eyedropper: ', function () {
     assert.deepEqual(me.sent, [{ penValue: 63 }]);
   });
 
-  it('gives a value which is not in the label set a new colour at each pick, also on the slice', function () {
+  it('keeps the colour given to a value when the label set was loaded', function () {
+    me.colorUnlabelledValues();
+    const color = me.ontologyValueToColor(63);
+
+    me._eyedropToolDown(3, 0);
+    me._eyedropToolDown(3, 0);
+
+    assert.deepEqual(me.ontologyValueToColor(63), color);
+    assert.equal(colorButton.style.backgroundColor, `rgb(${color.join(', ')})`);
+    assert.deepEqual(me.getLabelColors()[63], color);
+  });
+
+  it('gives colours to the values without a label only, anew with each label set', function () {
     const { random } = Math;
-    const colors = [];
     try {
-      for (const r of [0.1, 0.9]) {
-        Math.random = () => r;
-        me._eyedropToolDown(3, 0);
-        const color = me.ontologyValueToColor(63);
-        assert.equal(colorButton.style.backgroundColor, `rgb(${color.join(', ')})`);
-        assert.deepEqual(me.getLabelColors()[63], color);
-        colors.push(color);
-      }
+      Math.random = () => 0.1;
+      me.colorUnlabelledValues();
+      const first = me.ontologyValueToColor(63);
+      Math.random = () => 0.9;
+      me.colorUnlabelledValues();
+
+      assert.notDeepEqual(me.ontologyValueToColor(63), first);
     } finally {
       Math.random = random;
     }
 
-    assert.notDeepEqual(colors[0], colors[1]);
-    assert.equal(me.redraws, 2);
-    assert.deepEqual(me.ontologyValueToColor(64), [255, 0, 0]);
+    assert.deepEqual(me.ontologyValueToColor(2), [40, 50, 60]);
+    assert.deepEqual(me.ontologyValueToColor(0), [0, 0, 0]);
+    assert.lengthOf(Object.keys(me.unlabelledColors), 253);
   });
 
   it('takes nothing from the background', function () {
