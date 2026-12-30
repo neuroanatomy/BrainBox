@@ -38,12 +38,12 @@
     "express-validator": "^6.14.2",
     "fast-json-patch": "^3.1.1",
     "jpeg-js": "^0.4.4",
-    "jsdom": "^16.5.0",
+    "jsdom": "^16.7.0",
     "keypress": "^0.2.1",
     "lodash": "^4.17.21",
     "md5": "^2.2.1",
     "merge": ">=2.1.1",
-    "mongodb": "~6.21.0",
+    "mongodb": "~6.22.0",
     "morgan": "^1.12.1",
     "multer": "^2.4.0",
     "mustache-express": "^1.3.0",
@@ -51,7 +51,6 @@
     "nwl-components": "^3.11.0",
     "pako": "^1.0.11",
     "qrcode-generator": "^2.0.4",
-    "request": "^2.88.2",
     "sanitize-filename": "^1.6.3",
     "serve-favicon": "~2.4.5",
     "struct": "0.0.12",
@@ -97,10 +96,7 @@
     "*.js": "eslint --cache --fix"
   },
   "overrides": {
-    "request": {
-      "form-data": "^2.5.6",
-      "qs": "^6.16.0"
-    },
+    "mongodb": "$mongodb",
     "serialize-javascript": "^7.0.5",
     "braces": "^3.0.3"
   }
